@@ -755,6 +755,7 @@ def coin_detail(store, mint: str, book: SmartBook | None = None) -> dict | None:
 _META: dict[str, tuple[float, dict | None]] = {}
 _META_LOCK = threading.Lock()
 IPFS_GW = "https://gateway.pinata.cloud/ipfs/"            # ipfs.io / dweb.link refuse server requests (403)
+IPFS_GWS = ("https://ipfs.filebase.io/ipfs/", "https://4everland.io/ipfs/", IPFS_GW)   # in order: pinata answers 429 under load
 
 
 def metadata(uri: str | None, get=None, now=time.time) -> dict | None:
@@ -769,19 +770,27 @@ def metadata(uri: str | None, get=None, now=time.time) -> dict | None:
         hit = _META.get(uri)
     if hit and now() < hit[0]:
         return hit[1]
-    url = uri
+    urls = [uri]
     if "/ipfs/" in uri and urlsplit(uri).hostname in ("ipfs.io", "dweb.link", "w3s.link", "cloudflare-ipfs.com"):
-        url = IPFS_GW + uri.split("/ipfs/", 1)[1]
+        urls = [g + uri.split("/ipfs/", 1)[1] for g in IPFS_GWS]
     host = (urlsplit(uri).hostname or "").lower()
     out = None
-    if _public_https(url):
+    urls = [u for u in urls if _public_https(u)]
+    if urls:
         try:
-            if get is None:
-                import urllib.request
-                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
-                d = json.loads(urllib.request.urlopen(req, timeout=8).read(65536))
-            else:
-                d = get(url)
+            d = None
+            for url in urls:                                   # the next gateway when one refuses / rate-limits
+                try:
+                    if get is None:
+                        import urllib.request
+                        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+                        d = json.loads(urllib.request.urlopen(req, timeout=8).read(65536))
+                    else:
+                        d = get(url)
+                    break
+                except Exception:
+                    if url == urls[-1]:
+                        raise
             desc = (d.get("description") or "").strip()[:600] if isinstance(d, dict) else ""
             launcher = None
             if "Deployed using" in desc:

@@ -295,7 +295,7 @@ def test_metadata_reads_links_and_launcher_and_rewrites_ipfs():
         return {"twitter": "https://x.com/abc/status/1", "telegram": "javascript:alert(1)", "website": "https://abc.io",
                 "description": "hello Deployed using j7tracker.io", "createdOn": "https://pump.fun"}
     m = N.metadata("https://ipfs.io/ipfs/QmTest1", get=get, now=lambda: 1.0)
-    assert seen == [N.IPFS_GW + "QmTest1"] and m["twitter"] == "https://x.com/abc/status/1" and m["telegram"] is None
+    assert seen == [N.IPFS_GWS[0] + "QmTest1"] and m["twitter"] == "https://x.com/abc/status/1" and m["telegram"] is None
     assert m["launcher"] == "j7tracker.io" and m["website"] == "https://abc.io"
     assert N.metadata("http://10.0.0.1/x", get=get, now=lambda: 1.0) is None and len(seen) == 1    # never a private host
 
@@ -312,3 +312,15 @@ def test_a_small_live_buy_of_a_watchlist_wallet_is_not_smart_money(tmp_path):
     e.put("b2", 103, logs(trade(W[1], 1.0, 2000, ts=T0 + 50)), T0 + 51)               # >= 1 SOL: counts
     e.step(drain(e))
     assert st.q("SELECT 1 FROM nc_signal WHERE mint=? AND kind='SMART_MONEY'", (MINT,))
+
+
+def test_metadata_falls_back_to_the_next_ipfs_gateway():
+    seen = []
+
+    def get(url):
+        seen.append(url)
+        if url.startswith(N.IPFS_GWS[0]):
+            raise OSError("429")
+        return {"twitter": "https://x.com/fox"}
+    m = N.metadata("https://ipfs.io/ipfs/QmFallback1", get=get)
+    assert seen == [N.IPFS_GWS[0] + "QmFallback1", N.IPFS_GWS[1] + "QmFallback1"] and m["twitter"] == "https://x.com/fox"
