@@ -200,3 +200,8 @@ input[type=search] { width: 100%; }
   .wt th:nth-child(5), .wt td:nth-child(5), .wt th:nth-child(8), .wt td:nth-child(8), .wt th:nth-child(6), .wt td:nth-child(6) { display: none; }
   .wt td, .wt th { padding: 8px 6px; }
 }
+
+/* "Điểm chú ý" and the paper bot */
+.sline { font-size: 12px; color: var(--acc); margin-top: 2px; }
+.scb { display: inline-block; font: 800 10px var(--mono); letter-spacing: .05em; color: #06080b; background: var(--acc); padding: 2px 6px; border-radius: 6px; }
+.up { color: var(--green); } .dn { color: var(--red); }

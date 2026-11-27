@@ -83,7 +83,7 @@ function bind() {
 }
 function pass(c) {
   if (now() - c.t_create > F.age) return false;
-  if (F.sig === "FOCUS") return (two(c) && now() - c.t_create < TWO_AGE) ||
+  if (F.sig === "FOCUS") return (two(c) && now() - c.t_create < TWO_AGE) || (c.score && now() - c.t_create < 1800) ||
     (c.signals.includes("SMART_MONEY") && !c.signals.includes("RISK") && now() - c.t_create < FOCUS_AGE);
   if (F.sig === "RISK" ? !c.signals.includes("RISK") : F.sig && !c.signals.includes(F.sig)) return false;
   if (Number(F.minsol) && (c.buy_sol || 0) < Number(F.minsol)) return false;
@@ -153,7 +153,7 @@ function row(c) {
   return `<div class="${cls}" data-m="${c.mint}">
     <div class="cn"><div class="sym">${esc(c.symbol || "?")}${two(c) ? ` <span class="twob">${c.smart} VÍ THEO DÕI</span>` : ""}</div>
       <div class="nm">${esc(c.name)} · <span class="age" data-t="${c.t_create}">${age(now() - c.t_create)}</span></div>
-      <div class="fb">${firstBuy(c)}</div>${c.watch ? `<div class="wline">${watchLine(c)}</div>` : ""}${F.sig === "FOCUS" && c.smart_ev ? `<div class="why">${reason(c)}</div>` : ""}
+      <div class="fb">${firstBuy(c)}</div>${c.score ? `<div class="sline"><span class="scb">ĐIỂM ${c.score.score}</span> phút ${fmt(c.score.minute, 0)} · ${c.score.why.map(esc).join(" · ")}</div>` : ""}${c.watch ? `<div class="wline">${watchLine(c)}</div>` : ""}${F.sig === "FOCUS" && c.smart_ev ? `<div class="why">${reason(c)}</div>` : ""}
       ${F.sig === "FOCUS" ? (S.det[c.mint] && S.det[c.mint].d ? socials(S.det[c.mint].d, true) : `<div class="soc"><span class="no">đang tải X / dev…</span></div>`) : ""}</div>
     <div class="sgc"><span class="pr ${p}">${TXT[p]}</span></div>
     <div class="num" data-l="MC">${mc}</div><div class="num ${c.liq_sol ? "" : "z"}" data-l="Liq">${usd(c.liq_sol)}</div><div class="num ${vol ? "" : "z"}" data-l="Vol">${usd(vol)}</div>
@@ -162,7 +162,7 @@ function row(c) {
 }
 function render() {
   const rows = S.coins.filter(pass);
-  if (F.sig === "FOCUS") rows.sort((a, b) => two(b) - two(a));      // >= 2 watched wallets first
+  if (F.sig === "FOCUS") rows.sort((a, b) => (two(b) - two(a)) || (((b.score || {}).score || 0) - ((a.score || {}).score || 0)));   // >= 2 groups, then score
   $("#rows").innerHTML = (F.sig === "FOCUS" ? `<div class="focusnote" style="padding:12px 20px 0"><span class="twob">XANH</span> = từ 2 ví theo dõi trở lên cùng mua (giữ trong mục này 120 phút, kể cả khi có cảnh báo rủi ro). Còn lại: có 1 ví Smart Money mua, không có cảnh báo rủi ro, dưới 15 phút tuổi. Đây là danh sách để theo dõi, không phải lệnh mua.</div>` : "") +
     rows.slice(0, 250).map(row).join("");
   if (F.sig === "FOCUS") {                                  // a handful of coins: fetch their project / dev facts, then redraw
@@ -452,6 +452,33 @@ async function openWallet(w) {
 }
 controls(); bind();
 $("#rep").onclick = (e) => { e.preventDefault(); showReport(); };
+// ---------------------------------------------------------------- the PAPER bot (nothing is signed or sent)
+async function showBot(hours) {
+  hours = hours || 24;
+  $("#mlist").hidden = true; S.open = null; $("#side").hidden = false;
+  $("#side").innerHTML = `<button class="ghost x" id="cx">Đóng ✕</button><h2>Bot mua thử</h2><div class="sub">Đang tính…</div>`;
+  $("#cx").onclick = closeSide;
+  const r = await api(`/api/nc/bot?hours=${hours}`);
+  const pct = (v) => v === null || v === undefined ? "–" : `${v > 0 ? "+" : ""}${fmt(v * 100, 1)}%`;
+  const rows = Object.entries(r.configs).map(([k, c]) => `<tr><td><b>${k}</b><div class="why">${esc(c.label)}</div></td>
+    <td class="r">${c.closed}${c.open ? `<div class="why">${c.open} đang giữ</div>` : ""}</td><td class="r">${c.win === null ? "–" : fmt(c.win * 100, 0) + "%"}</td>
+    <td class="r ${c.avg > 0 ? "up" : c.avg < 0 ? "dn" : ""}">${pct(c.avg)}<div class="why">trung vị ${pct(c.median)}</div></td>
+    <td class="r ${c.pnl_sol > 0 ? "up" : c.pnl_sol < 0 ? "dn" : ""}">${fmt(c.pnl_sol, 3)} SOL<div class="why">sụt tối đa ${fmt(c.max_dd_sol, 3)}</div></td></tr>`).join("");
+  const rec = (r.recent || []).slice(0, 40).map((p) => `<tr><td><a href="#" data-m="${p.mint}">${esc(p.symbol || "?")}</a> <span class="bd">${p.cfg}</span></td>
+    <td class="r">${p.score}<div class="why">phút ${fmt(p.minute, 0)}</div></td><td class="r ${p.ratio > 1 ? "up" : p.ratio && p.ratio < 1 ? "dn" : ""}">${p.ratio ? pct(p.ratio - 1) : p.status === "open" ? "đang giữ" : p.status === "pending" ? "chờ khớp" : "–"}</td>
+    <td>${esc(p.reason || "")}</td></tr>`).join("");
+  $("#side").innerHTML = `<button class="ghost x" id="cx">Đóng ✕</button><h2>Bot mua thử (paper)</h2>
+    <div class="sub">Không ký, không gửi giao dịch. Mỗi coin đạt <b>ĐIỂM ≥ ${r.score_min}</b> được "mua" ${r.size_sol} SOL ở giá thật <b>${r.latency_s} giây sau</b> tín hiệu, trừ phí ${fmt(r.fee * 100, 2)}% mỗi chiều và trượt giá theo curve. 4 cách bán (A–D) chạy song song để so sánh.</div>
+    <div class="chips" style="margin:8px 0">${[6, 24, 72, 168].map((h) => `<button data-h="${h}" class="${h === hours ? "on" : ""}">${h < 48 ? h + " giờ" : h / 24 + " ngày"}</button>`).join("")}</div>
+    <div class="why">${r.signals} coin có tín hiệu ĐIỂM trong khoảng này.</div>
+    <table class="bt"><thead><tr><th>Cách bán</th><th class="r">Lệnh xong</th><th class="r">Thắng</th><th class="r">TB mỗi lệnh</th><th class="r">Lãi / lỗ</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="note">Cửa để chạy tiền thật: ≥ 200 lệnh, lãi trung bình mỗi lệnh dương, không phụ thuộc 1–2 lệnh lớn (xem cột trung vị), sụt vốn trong giới hạn.</div>
+    <h3>Lệnh gần nhất</h3><table class="bt"><tbody>${rec || "<tr><td class='why'>Chưa có lệnh nào.</td></tr>"}</tbody></table>`;
+  $("#cx").onclick = closeSide;
+  $$("#side .chips button").forEach((b) => b.onclick = () => showBot(Number(b.dataset.h)));
+  $$("#side a[data-m]").forEach((a) => a.onclick = (ev) => { ev.preventDefault(); setView("coins"); openCoin(a.dataset.m); });
+}
+$("#botm").onclick = (e) => { e.preventDefault(); showBot(); };
 $$("#tabs button").forEach((b) => b.onclick = () => setView(b.dataset.view));
 setView(location.hash === "#wallets" ? "wallets" : "coins");
 setInterval(() => { if (S.view === "wallets") loadWallets(); }, 60000);

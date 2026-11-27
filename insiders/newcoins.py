@@ -202,7 +202,7 @@ class SmartBook:
 class Coin:
     __slots__ = ("mint", "creator", "t0", "seen", "buyers", "smart", "keys", "first_buy", "signals", "dev_tokens", "dev_sold",
                  "create_slot", "slot_buyers", "early_buyers", "row", "dirty", "tx_buyers", "snipe5", "maxp", "minp", "last_t",
-                 "migrated", "obs")
+                 "migrated", "obs", "hold", "vs", "scored")
 
     def __init__(self, row: dict):
         self.mint, self.creator, self.t0, self.row = row["mint"], row["creator"], row["t_create"], row
@@ -214,6 +214,9 @@ class Coin:
         self.tx_buyers, self.snipe5, self.obs, self.migrated = set(), set(), set(), False
         self.maxp = self.minp = row.get("price")
         self.last_t = None
+        self.hold: dict[str, float] = {}                        # wallet -> tokens held (from the trades seen)
+        self.vs = None                                          # (virtual SOL, virtual tokens) after the last trade
+        self.scored: set = set()                                # score checkpoints done
 
 
 class Engine:
@@ -228,6 +231,8 @@ class Engine:
         self.last_retention = 0.0
         self.sol_usd, self.sol_usd_ts = None, 0.0               # SOL price in USD (Jupiter, free), for display only
         self.late: dict[str, dict] = {}                        # closed coins (120 min .. 24 h): price only, for the snapshots
+        from insiders.ncbot import PaperBot
+        self.bot = PaperBot(store, now)                         # PAPER only: nothing is signed or sent
         self.recover()
 
     # -- restart: coins younger than the window come back with their trades (no double count, keys rebuilt)
@@ -251,11 +256,13 @@ class Engine:
                         c.tx_buyers.add(t["wallet"])
                     elif t["t"] - c.t0 <= 5 and t["slot"] != c.create_slot:
                         c.snipe5.add(t["wallet"])
+                c.hold[t["wallet"]] = c.hold.get(t["wallet"], 0.0) + (t["tokens"] if t["buy"] else -t["tokens"])
                 if t["price"]:
                     c.maxp = max(c.maxp or t["price"], t["price"])
                     c.minp = min(c.minp or t["price"], t["price"])
                     c.last_t = t["t"]
             c.obs = {o["horizon"] for o in self.s.q("SELECT horizon FROM nc_obs WHERE mint=?", (c.mint,))}
+            c.scored = {o["chk"] for o in self.s.q("SELECT chk FROM nc_score WHERE mint=?", (c.mint,))}
             c.dirty = False
             self.coins[c.mint] = c
         # closed coins younger than 24 h: price tracking resumes from the last snapshot
@@ -331,16 +338,21 @@ class Engine:
                         self._complete(e)
                     else:
                         alerts += self._trade(db, e, sig, slot, seen)
+            from insiders import ncbot
             for c in list(self.coins.values()):
                 self._observe(db, c.mint, c.t0, now, c.obs, self._price_state(c), self._feat(c))
+                if c.row["platform"] == "pump.fun" and len(c.scored) < len(ncbot.CHECKS):
+                    ncbot.evaluate(self, db, c, now)            # the "Điểm chú ý" checkpoints (+ paper entries)
                 if now - c.t0 > WINDOW_S:                     # the window is over: frozen, kept for history
                     c.row["closed"], c.dirty = 1, True
                 if c.dirty:
                     self._save(db, c, now)
                 if c.row.get("closed"):
+                    self.bot.close_coin(db, c, now)
                     del self.coins[c.mint]
                     self.late[c.mint] = {"t0": c.t0, **self._price_state(c), "std": c.row["platform"] == "pump.fun",
                                          "feat": self._feat(c), "done": set(c.obs)}
+            self.bot.tick(db, self.coins, now)
             for m, L in list(self.late.items()):
                 self._observe(db, m, L["t0"], now, L["done"], L, L["feat"])
                 if "24h" in L["done"] or now - L["t0"] > 86400 + 3600:
@@ -421,6 +433,11 @@ class Engine:
             c.maxp, c.minp, c.last_t = max(c.maxp or price, price), min(c.minp or price, price), t
         if e.get("rsol") is not None:
             r["liq_sol"] = e["rsol"] / 1e9
+        c.hold[e["user"]] = c.hold.get(e["user"], 0.0) + (tok if e["buy"] else -tok)
+        if e.get("vsol") and e.get("vtok") and r["platform"] == "pump.fun":
+            c.vs = (e["vsol"], e["vtok"])
+            if c.mint in self.bot.pos:
+                self.bot.on_trade(db, c.mint, t, *c.vs)
         out = []
         if e["buy"]:
             r["buy_sol"] += sol
@@ -565,7 +582,7 @@ class Engine:
             return round(v[min(len(v) - 1, int(len(v) * p))], 2) if v else None
         day = self.now() - 86400
         q1 = lambda sql, a=(): self.s.q(sql, a)[0]["n"]          # noqa: E731
-        return {**self.stat, "sol_usd": self.sol_usd, "active_coins": len(self.coins), "late_coins": len(self.late), "queue": self.q.qsize(), "smart_watchlist": len(self.book.smart),
+        return {**self.stat, "sol_usd": self.sol_usd, "active_coins": len(self.coins), "late_coins": len(self.late), "queue": self.q.qsize(), "smart_watchlist": len(self.book.smart), "paper_open": sum(len(v) for v in self.bot.pos.values()),
                 "smart_v2": self.book.v2_counts(),
                 "discovery_latency_s": {"p50": pct(self.disc_lat, .5), "p90": pct(self.disc_lat, .9)},
                 "signal_latency_s": {"p50": pct(self.sig_lat, .5), "p90": pct(self.sig_lat, .9)},
@@ -637,8 +654,16 @@ def coins(store, max_age_s: int = WINDOW_S, limit: int = 400, book: "SmartBook |
         for t in store.q(f"SELECT mint, wallet, t, price, sol, sig FROM nc_trade WHERE smart=1 AND buy=1 AND mint IN ({','.join('?' * len(sm))}) "
                          "ORDER BY t", sm):
             watched.setdefault(t["mint"], []).append(t)
+    sc = [r["mint"] for r in rows if '"SCORE"' in (r["signals"] or "")]
+    score_ev = {}
+    if sc:
+        for x in store.q(f"SELECT mint, evidence FROM nc_signal WHERE kind='SCORE' AND mint IN ({','.join('?' * len(sc))})", sc):
+            e = json.loads(x["evidence"] or "{}")
+            score_ev[x["mint"]] = {"score": e.get("score"), "minute": e.get("minute"), "why": (e.get("why") or [])[:3]}
     for r in rows:
         r["signals"] = json.loads(r["signals"] or "[]")
+        if r["mint"] in score_ev:
+            r["score"] = score_ev[r["mint"]]
         if r["mint"] in ev:
             r["smart_ev"] = ev[r["mint"]]
         ws = watched.get(r["mint"])

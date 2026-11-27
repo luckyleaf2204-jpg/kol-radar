@@ -531,6 +531,13 @@ def nc_get(nc, store, path: str, raw: str) -> tuple[int, object]:
                      "balance": bal.get(w) if bal else {"status": "off"}, "tokens": bal.tokens(w) if bal and q.get("tokens") == "1" else None,
                      "trades": trades, "research": [{**r, "roles": json.loads(r["roles"] or "[]")} for r in research],
                      "links": lk, "funding": fund, "flags": flags, "sol_usd": eng.sol_usd if eng else None}
+    if name == "bot":                                           # the PAPER bot's results (nothing is signed or sent)
+        from insiders import ncbot
+        try:
+            hours = max(1, min(24 * 30, int(q.get("hours") or 24)))
+        except ValueError:
+            hours = 24
+        return 200, ncbot.report(st, time.time() - hours * 3600)
     if name == "export":                                        # "Tải dữ liệu ví về": everything about the watched wallets
         return 200, export_watch(st)
     if name == "requests":                                      # coins the user asked to research (table esm_pending_mint)

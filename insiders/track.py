@@ -227,6 +227,18 @@ MIGRATIONS = [
         snipe5 INTEGER, dev_sold INTEGER, buy_sol REAL, sell_sol REAL, signals TEXT, migrated INTEGER, PRIMARY KEY (mint, horizon));
     CREATE INDEX IF NOT EXISTS nco_h ON nc_obs (horizon, t);
     """,
+    # v8 (2026-11-27): the "Điểm chú ý" evaluations (every checkpoint) and the PAPER bot's positions. New tables only.
+    """
+    CREATE TABLE IF NOT EXISTS nc_score (
+        mint TEXT, chk INTEGER, t REAL, score INTEGER, pass INTEGER, gates TEXT, features TEXT, PRIMARY KEY (mint, chk));
+    CREATE INDEX IF NOT EXISTS ncsc_t ON nc_score (t);
+    CREATE TABLE IF NOT EXISTS nc_paper (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, mint TEXT, symbol TEXT, cfg TEXT, signal_t REAL, due_t REAL, score INTEGER,
+        minute REAL, size_sol REAL, status TEXT, entry_t REAL, tokens REAL, entry_price REAL, peak REAL, exit_t REAL,
+        exit_sol REAL, ratio REAL, reason TEXT);
+    CREATE INDEX IF NOT EXISTS ncp_status ON nc_paper (status);
+    CREATE INDEX IF NOT EXISTS ncp_t ON nc_paper (signal_t);
+    """,
 ]
 
 
