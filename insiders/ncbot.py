@@ -16,11 +16,21 @@ Paper bot: on SCORE, each plan of OPEN_PLANS buys ~PAPER_USD (in SOL at the entr
 stop -35 % until x2; x2 -> sell 50 % (the stake is back); x5 -> sell 25 %; the last 25 % rides a 40 % trailing stop
 with no price cap; a coin that stops trading for 30 min before x2 is sold at its last price. When the coin leaves the
 curve (graduation) or its 120-minute window, E follows the Jupiter USD price (a side thread, free API) up to 72 h.
-Plan B (x2 / -40 % / 30 min) runs beside it for comparison. Positions: table nc_paper."""
+Plan B (x2 / -40 % / 30 min) runs beside it for comparison. Positions: table nc_paper.
+
+Plan DD (the owner's entry filter, paper, 2026-11-27): same exits as E, but the ENTRY waits / is skipped:
+  - the coin's metadata must link an X PROFILE (or community) of its own; a link to someone else's tweet or no X = skip.
+    When the X API is on (X_BEARER_TOKEN + X_MONTHLY_BUDGET_USD: the owner's own account, ledger shared with the callers
+    page) the profile must also be >= DD_X_MIN_DAYS old with >= DD_X_MIN_TWEETS posts ("an account that has been active").
+  - snipers (creation slot / same tx / first 5 s, not the dev) still holding: >= DD_SNIPER_WALLETS wallets and
+    >= DD_SNIPER_SHARE of the supply while the MC is > DD_MC_USD: likely to dump, so no entry now; it waits until they
+    have sold (or the MC is back under DD_MC_USD) and the gates still pass, at most DD_WAIT_S, else skipped.
+First check on 141 signals (tools/check_dd.py): snipers holding + MC > 10K = 0 wins of 11 (B) / 7 (E)."""
 from __future__ import annotations
 
 import json
 import os
+import queue
 import statistics as st
 import threading
 import time
@@ -46,11 +56,126 @@ CONFIGS = {                                                    # exit plans; A, 
     "E": {"scale": True, "sl": 0.35, "first": 2.0, "part1": 0.5, "second": 5.0, "part2": 0.25, "trail": 0.40,
           "label": "bán dần: cắt -35% · x2 bán 50% · x5 bán 25% · còn lại trailing -40% từ đỉnh, theo cả sau tốt nghiệp"},
     "B": {"tp": 2.0, "sl": 0.40, "hold": 1800, "label": "so sánh: chốt x2 · cắt -40% · tối đa 30 phút"},
+    "DD": {"scale": True, "sl": 0.35, "first": 2.0, "part1": 0.5, "second": 5.0, "part2": 0.25, "trail": 0.40, "entry": "dd",
+           "label": "như E, nhưng chỉ vào coin dev có X riêng; sniper còn ôm hàng mà MC > $10K thì chờ chúng xả rồi mới vào"},
     "A": {"tp": 1.5, "sl": 0.30, "hold": 900, "label": "(cũ) chốt +50% · cắt -30% · 15 phút"},
     "C": {"arm": 1.3, "trail": 0.25, "sl": 0.35, "hold": 3600, "label": "(cũ) trailing từ +30% bám đỉnh -25% · 60 phút"},
     "D": {"tp": 3.0, "sl": 0.50, "hold": 3600, "label": "(cũ) chốt x3 · cắt -50% · 60 phút"},
 }
-OPEN_PLANS = ("E", "B")
+OPEN_PLANS = ("E", "B", "DD")
+DD_MC_USD = float(os.environ.get("NC_DD_MC_USD") or 10_000)
+DD_SNIPER_WALLETS, DD_SNIPER_SHARE, DD_SNIPER_MIN = 2, 0.03, 0.001   # >= 2 wallets each holding >= 0.1 %, together >= 3 %
+DD_WAIT_S, DD_META_S = 1800, 25                                 # longest wait for the snipers; for the metadata / X check
+DD_X_MIN_DAYS, DD_X_MIN_TWEETS = 30, 20
+
+
+def x_link(url: str | None) -> tuple[str, str | None]:
+    """What the coin's X link points at: ('profile', handle) / ('community', id) / ('tweet', author) / ('other', None) /
+    ('none', None). A tweet link is usually someone else's post borrowed for the story, not the dev's own account."""
+    if not url:
+        return "none", None
+    u = url.strip().split("?")[0].split("#")[0].rstrip("/")
+    low = u.lower()
+    for host in ("://x.com/", "://www.x.com/", "://twitter.com/", "://www.twitter.com/", "://mobile.twitter.com/", "://mobile.x.com/"):
+        if host in low:
+            tail = u[low.index(host) + len(host):]
+            break
+    else:
+        return "other", None
+    parts = [x for x in tail.split("/") if x]
+    if not parts:
+        return "other", None
+    if parts[0].lower() == "i" and len(parts) > 2 and parts[1].lower() == "communities":
+        return "community", parts[2]
+    if len(parts) > 1 and parts[1].lower() == "status":
+        return "tweet", parts[0]
+    if len(parts) > 2 and parts[1].lower() == "communities":
+        return "community", parts[2]
+    h = parts[0]
+    if (h.lower() in ("i", "home", "search", "hashtag", "intent", "share", "explore")
+            or not all(ch.isalnum() or ch == "_" for ch in h) or len(h) > 15):
+        return "other", None
+    return "profile", h
+
+
+def snipers_holding(c) -> tuple[int, float]:
+    """Snipers (creation slot, the creation tx, first 5 s; not the dev) still holding: (wallets, share of supply)."""
+    ws = (c.snipe5 | c.slot_buyers | c.tx_buyers) - {c.creator}
+    held = [h for h in (c.hold.get(w, 0.0) for w in ws) if h >= DD_SNIPER_MIN * P.SUPPLY]
+    return len(held), sum(held) / P.SUPPLY
+
+
+class XCheck:
+    """Side thread: the coin's metadata (its X link) and, when the X API is on, the account's age and posts.
+    Never in the stream / engine thread. Results: self.res[mint] = {kind, handle, ok, why, ...}."""
+
+    def __init__(self, meta=None, xclient=None):
+        self.meta, self.x = meta, xclient
+        self.q: queue.Queue = queue.Queue(maxsize=2000)
+        self.res: dict[str, dict] = {}
+        self.stat = {"checked": 0, "x_lookups": 0, "x_error": None}
+
+    def ask(self, mint: str, uri: str | None) -> None:
+        if mint not in self.res:
+            try:
+                self.q.put_nowait((mint, uri))
+            except queue.Full:
+                self.res[mint] = {"kind": "meta?", "ok": False, "why": "hàng đợi kiểm tra đầy"}
+
+    def check(self, uri: str | None) -> dict:
+        if self.meta is None:
+            from insiders.newcoins import metadata
+            self.meta = metadata
+        m = self.meta(uri)
+        if m is None:
+            return {"kind": "meta?", "ok": False, "why": "không đọc được metadata"}
+        kind, handle = x_link(m.get("twitter"))
+        out = {"kind": kind, "handle": handle}
+        if kind == "none":
+            return {**out, "ok": False, "why": "dev không gắn X"}
+        if kind == "tweet":
+            return {**out, "ok": False, "why": f"chỉ gắn bài đăng của người khác (@{handle})"}
+        if kind == "other":
+            return {**out, "ok": False, "why": "link X không phải tài khoản"}
+        if kind == "community":
+            return {**out, "ok": True, "why": "có cộng đồng X"}
+        if self.x is None or not getattr(self.x, "enabled", False):
+            return {**out, "ok": True, "verified": None, "why": f"có X @{handle} (chưa kiểm tra tuổi tài khoản: X API chưa bật)"}
+        try:
+            u = self.x.user(handle, fields="public_metrics,created_at")
+            self.stat["x_lookups"] += 1
+            self.stat["x_error"] = None
+        except Exception as e:                                   # budget / HTTP: the link alone decides (shown)
+            self.stat["x_error"] = f"{type(e).__name__}: {str(e)[:80]}"
+            return {**out, "ok": True, "verified": None, "why": f"có X @{handle} (không kiểm tra được: {type(e).__name__})"}
+        if not u:
+            return {**out, "ok": False, "verified": False, "why": f"X @{handle} không tồn tại / bị khoá"}
+        from datetime import datetime
+        try:
+            days = (time.time() - datetime.fromisoformat(u["created_at"].replace("Z", "+00:00")).timestamp()) / 86400
+        except Exception:
+            days = None
+        pm = u.get("public_metrics") or {}
+        tw, fol = pm.get("tweet_count"), pm.get("followers_count")
+        ok = days is not None and days >= DD_X_MIN_DAYS and (tw or 0) >= DD_X_MIN_TWEETS
+        age = f"{days:.0f} ngày" if days is not None else "? ngày"
+        return {**out, "ok": ok, "verified": ok, "age_days": round(days, 1) if days is not None else None, "tweets": tw, "followers": fol,
+                "why": f"X @{handle}: {age}, {tw} bài, {fol} follower" + ("" if ok else " (quá mới / ít hoạt động)")}
+
+    def run(self, stop: threading.Event) -> None:
+        while not stop.is_set():
+            try:
+                mint, uri = self.q.get(timeout=1)
+            except queue.Empty:
+                continue
+            try:
+                self.res[mint] = self.check(uri)
+            except Exception as e:
+                self.res[mint] = {"kind": "meta?", "ok": False, "why": f"lỗi kiểm tra {type(e).__name__}"}
+            self.stat["checked"] += 1
+            if len(self.res) > 5000:
+                for k in list(self.res)[:1000]:
+                    del self.res[k]
 
 
 # ---------------------------------------------------------------------------------------------------------- score
@@ -128,6 +253,11 @@ def sol_for(tokens: float, vsol: int, vtok: int) -> float:
     return vsol * tokens / (vtok + tokens) / 1e9 * (1 - FEE)
 
 
+class _NoBook:
+    def groups(self, ws):
+        return {"groups": 0, "verified_independent": 0, "linked": 0, "unverified": 0}
+
+
 class _Gone:
     """A coin seen for the last time: its last curve state, flagged as having left."""
     def __init__(self, c):
@@ -153,7 +283,9 @@ class PaperBot:
         self.px: dict[str, tuple[float, float]] = {}            # mint -> (USD price, time) for positions off the curve
         self.stat = {"price_calls": 0, "price_error": None}
         self.live = None                                        # insiders.livebot.LiveBot when the owner turned it on
-        for p in store.q("SELECT * FROM nc_paper WHERE status IN ('pending', 'open')"):
+        self.xcheck = XCheck()                                  # DD: metadata / X account (side thread, started in site.py)
+        self.book = None                                        # the engine's SmartBook (DD re-checks the gates)
+        for p in store.q("SELECT * FROM nc_paper WHERE status IN ('wait', 'pending', 'open')"):
             self.pos.setdefault(p["mint"], []).append(p)
 
     # -- opening
@@ -161,11 +293,15 @@ class PaperBot:
         px = self.sol_usd()
         size = round(PAPER_USD / px, 6) if px else SIZE_SOL
         for name in OPEN_PLANS:
+            wait = CONFIGS[name].get("entry") == "dd"            # DD: the X check and the sniper rule come first
+            due, status, why = (None, "wait", "đang kiểm tra X") if wait else (t + LATENCY_S, "pending", None)
             cur = db.execute("INSERT INTO nc_paper (mint, symbol, cfg, signal_t, due_t, score, minute, size_sol, status, sold, got_sol, "
-                             "stage, mode) VALUES (?,?,?,?,?,?,?,?,?,0,0,0,'curve')",
-                             (c.mint, c.row.get("symbol"), name, t, t + LATENCY_S, s, minute, size, "pending"))
-            p = {"id": cur.lastrowid, "mint": c.mint, "symbol": c.row.get("symbol"), "cfg": name, "due_t": t + LATENCY_S, "status": "pending",
-                 "signal_t": t, "size_sol": size, "peak": 1.0, "sold": 0.0, "got_sol": 0.0, "stage": 0, "mode": "curve"}
+                             "stage, mode, reason) VALUES (?,?,?,?,?,?,?,?,?,0,0,0,'curve',?)",
+                             (c.mint, c.row.get("symbol"), name, t, due, s, minute, size, status, why))
+            p = {"id": cur.lastrowid, "mint": c.mint, "symbol": c.row.get("symbol"), "cfg": name, "due_t": due, "status": status,
+                 "reason": why, "signal_t": t, "size_sol": size, "peak": 1.0, "sold": 0.0, "got_sol": 0.0, "stage": 0, "mode": "curve"}
+            if wait:
+                self.xcheck.ask(c.mint, c.row.get("uri"))
             self.pos.setdefault(c.mint, []).append(p)
             if self.live is not None:
                 self.live.paper_event("open", p)                 # the real bot buys at once (only queued here)
@@ -179,7 +315,7 @@ class PaperBot:
         for p in self.pos.get(mint) or []:
             if p.get("mode", "curve") != "curve":
                 continue
-            if p["status"] == "pending":
+            if p["status"] == "pending" and p.get("due_t"):
                 if t >= p["due_t"]:
                     tok = tokens_for(p["size_sol"], vsol, vtok)
                     self._set(db, p, status="open", entry_t=t, tokens=tok, entry_price=P.price_sol(vsol, vtok), peak=1.0, last_t=t)
@@ -240,8 +376,47 @@ class PaperBot:
         for mint in list(self.pos):
             self._tick_mint(db, mint, coins.get(mint), now)
 
+    def _dd(self, db, p, c, now: float) -> None:
+        """DD entry: skip without the dev's own X; wait while snipers still hold and the MC is over DD_MC_USD."""
+        if c is None or c.migrated:
+            self._set(db, p, status="closed", reason="không vào: coin rời curve khi đang chờ", ratio=None, exit_t=now)
+            return
+        x = self.xcheck.res.get(p["mint"])
+        if x is None:
+            if now - p["signal_t"] > DD_META_S:
+                self._set(db, p, status="closed", reason="không vào: không đọc được metadata / X kịp", ratio=None, exit_t=now)
+            return
+        if not x["ok"]:
+            self._set(db, p, status="closed", reason="không vào: " + x["why"], ratio=None, exit_t=now)
+            return
+        n, share = snipers_holding(c)
+        px = self.sol_usd()
+        mc_usd = (c.row.get("mc_sol") or 0) * px if px else None
+        hot = n >= DD_SNIPER_WALLETS and share >= DD_SNIPER_SHARE and (mc_usd is None or mc_usd > DD_MC_USD)
+        waited = now - p["signal_t"]
+        if not hot:
+            g = gates(features(c, self.book or _NoBook(), now)) if p.get("waited") else []
+            if not g:
+                note = x["why"] + (f" · đã chờ {waited / 60:.0f} phút cho sniper xả" if p.get("waited") else " · sniper không đáng ngại")
+                self._set(db, p, status="pending", due_t=now + LATENCY_S, reason=None, note=note)
+                if self.live is not None:
+                    self.live.paper_event("open", p)
+                return
+            why = "sniper đã xả nhưng coin không còn qua bộ lọc: " + "; ".join(g)
+        else:
+            p["waited"] = True
+            mc = f" · MC ${mc_usd / 1000:.1f}K" if mc_usd else ""
+            why = f"chờ {n} ví sniper đang ôm {share:.0%} xả{mc}"
+        if waited > DD_WAIT_S:
+            self._set(db, p, status="closed", reason=f"không vào: {why} (quá {DD_WAIT_S // 60} phút)", ratio=None, exit_t=now)
+        elif p.get("reason") != why:
+            self._set(db, p, reason=why)
+
     def _tick_mint(self, db, mint: str, c, now: float) -> None:
         for p in self.pos.get(mint) or []:
+            if p["status"] == "wait":
+                self._dd(db, p, c, now)
+                continue
             if p["status"] == "pending":
                 if c is None or c.migrated:
                     self._set(db, p, status="closed", reason="không khớp: coin rời curve / hết cửa sổ", ratio=None, exit_t=now)
@@ -294,7 +469,7 @@ class PaperBot:
             self._tick_mint(db, c.mint, _Gone(c), now)
 
     def _drop(self, mint):
-        ps = [p for p in self.pos.get(mint) or [] if p["status"] in ("pending", "open")]
+        ps = [p for p in self.pos.get(mint) or [] if p["status"] in ("wait", "pending", "open")]
         if ps:
             self.pos[mint] = ps
         else:
@@ -348,7 +523,7 @@ def positions(store, engine=None, limit: int = 60) -> list[dict]:
         size, sold, got = r["size_sol"] or 0, (mem.get("sold") if mem else r["sold"]) or 0, (mem.get("got_sol") if mem else r["got_sol"]) or 0
         m = mem.get("last_m")
         x = {"id": r["id"], "mint": r["mint"], "symbol": r["symbol"], "cfg": r["cfg"], "score": r["score"], "minute": r["minute"],
-             "status": r["status"], "mode": mem.get("mode") or r["mode"], "reason": r["reason"], "signal_t": r["signal_t"],
+             "status": r["status"], "mode": mem.get("mode") or r["mode"], "reason": (mem.get("reason") if mem else None) or r["reason"], "note": r.get("note"), "signal_t": r["signal_t"],
              "entry_t": r["entry_t"], "exit_t": r["exit_t"], "size_sol": size, "size_usd": round(size * sol_usd, 2) if sol_usd else None,
              "entry_mc_sol": round(r["entry_price"] * P.SUPPLY, 1) if r["entry_price"] else None,
              "sold_pct": round(sold * 100), "got_sol": round(got, 6), "held_pct": round((1 - sold) * 100) if r["status"] != "closed" else 0,

@@ -255,6 +255,10 @@ MIGRATIONS = [
     CREATE INDEX IF NOT EXISTS lo_pos ON live_order (pos_id);
     CREATE INDEX IF NOT EXISTS lo_t ON live_order (t);
     """,
+    # v11 (2026-11-27): plan DD (entry filter): why it entered / waited (X account, snipers). New column only.
+    """
+    ALTER TABLE nc_paper ADD COLUMN note TEXT;
+    """,
 ]
 
 

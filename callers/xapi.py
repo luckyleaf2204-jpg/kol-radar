@@ -74,8 +74,8 @@ class XClient:
         self.last_error = None
         return d
 
-    def user(self, username: str) -> dict | None:
-        d = self._get(f"/users/by/username/{username}", {"user.fields": "public_metrics,name"}, 0, 1)
+    def user(self, username: str, fields: str = "public_metrics,name") -> dict | None:
+        d = self._get(f"/users/by/username/{username}", {"user.fields": fields}, 0, 1)
         return d.get("data")
 
     def timeline(self, user_id: str, since_id: str | None = None, max_results: int = C.X_MAX_RESULTS,

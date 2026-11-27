@@ -733,6 +733,8 @@ def open_newcoins(sdir: Path, on: bool):
     stop = threading.Event()
     threading.Thread(target=eng.run_forever, args=(stop,), daemon=True, name="nc-engine").start()
     threading.Thread(target=eng.bot.run_prices, args=(stop,), daemon=True, name="paper-prices").start()   # paper only
+    eng.bot.xcheck.x = _dd_xclient(sdir)                       # plan DD: X account age (only with the owner's X token + budget)
+    threading.Thread(target=eng.bot.xcheck.run, args=(stop,), daemon=True, name="paper-xcheck").start()
     eng.live = start_livebot(sdir, eng, stop)
     threading.Thread(target=stream.run_forever, args=(stop,), daemon=True, name="nc-stream").start()
     print(f"[insiders] New Coins LIVE: stream {stream.stat['provider']} websocket", flush=True)
@@ -771,6 +773,18 @@ def open_esm(sdir: Path, backup_ok: bool = True):
                 st.seed_info["error"] = f"{type(e).__name__}: {str(e)[:120]}"
                 print(f"[insiders] Early Smart Money: nạp lỗi {st.seed_info['error']}", flush=True)
     return st
+
+
+def _dd_xclient(sdir: Path):
+    """The read-only X client of the callers page (same token, same monthly budget ledger in callers.db), or None."""
+    try:
+        from callers.store import Store as CStore
+        from callers.xapi import XClient
+        x = XClient(CStore(sdir / "callers.db"))
+        return x if x.enabled else None
+    except Exception as e:                                      # DD then checks the link only
+        print(f"[insiders] DD X check: link only ({type(e).__name__})", flush=True)
+        return None
 
 
 def start_livebot(sdir: Path, eng, stop):

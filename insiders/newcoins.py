@@ -233,6 +233,7 @@ class Engine:
         self.late: dict[str, dict] = {}                        # closed coins (120 min .. 24 h): price only, for the snapshots
         from insiders.ncbot import PaperBot
         self.bot = PaperBot(store, now, sol_usd=lambda: self.sol_usd)   # PAPER only: nothing is signed or sent
+        self.bot.book = self.book
         self.recover()
 
     # -- restart: coins younger than the window come back with their trades (no double count, keys rebuilt)

@@ -467,8 +467,8 @@ async function showBot(hours) {
   const sol2usd = (sol, p) => p.sol_usd && sol !== null && sol !== undefined ? `$${fmt(sol * p.sol_usd, 2)}` : `${fmt(sol, 4)} SOL`;
   const mcTxt = (p, key) => p[key + "_usd"] ? `$${fmt(p[key + "_usd"] / 1000, 1)}K` : p[key + "_sol"] ? usd(p[key + "_sol"]) : "–";
   const rec = (r.recent || []).slice(0, 40).map((p) => {
-    const st = p.status === "pending" ? "chờ khớp" : p.status === "open" ? (p.mode === "ext" ? "đang giữ · theo giá sau tốt nghiệp" : "đang giữ") : "đã đóng";
-    const res = p.status === "closed" ? (p.ratio ? `<b class="${p.ratio > 1 ? "up" : "dn"}">${pct(p.ratio - 1)}</b> · ${esc(p.reason || "")}` : esc(p.reason || "không khớp"))
+    const st = p.status === "wait" ? "DD đang chờ" : p.status === "pending" ? "chờ khớp" : p.status === "open" ? (p.mode === "ext" ? "đang giữ · theo giá sau tốt nghiệp" : "đang giữ") : "đã đóng";
+    const res = p.status === "wait" ? `<span class="why">${esc(p.reason || "")}</span>` : p.status === "closed" ? (p.ratio ? `<b class="${p.ratio > 1 ? "up" : "dn"}">${pct(p.ratio - 1)}</b> · ${esc(p.reason || "")}` : esc(p.reason || "không khớp"))
       : p.now_total ? `<b class="${p.now_total > 1 ? "up" : "dn"}">${pct(p.now_total - 1)}</b> nếu bán hết lúc này` : "–";
     return `<div class="pcard"><div class="ph"><a href="#" data-m="${p.mint}"><b>${esc(p.symbol || "?")}</b></a> <span class="bd">${p.cfg}</span>
         <span class="why">${esc(st)}</span><span class="grow"></span><span class="why">điểm ${p.score} · phút ${fmt(p.minute, 0)}</span></div>
@@ -477,7 +477,7 @@ async function showBot(hours) {
         <div><span class="k">ĐÃ BÁN</span>${p.sold_pct}%<span class="why">${p.got_sol ? "thu " + sol2usd(p.got_sol, p) : "chưa bán"}</span></div>
         <div><span class="k">CÒN GIỮ</span>${p.held_pct}%<span class="why">${p.now_held_sol !== undefined && p.now_held_sol !== null ? "≈ " + sol2usd(p.now_held_sol, p) : "–"}</span></div>
         <div><span class="k">GIÁ HIỆN GIỜ</span>${p.now_mult ? "x" + fmt(p.now_mult, 2) : p.status === "closed" ? "–" : "…"}<span class="why">MC ${mcTxt(p, "now_mc")}${p.peak > 1 ? " · đỉnh x" + fmt(p.peak, 2) : ""}</span></div>
-      </div><div class="pr2">${res}</div>${p.live ? `<div class="pr2 lv"><span class="bd ${p.live.dry ? "na" : "sm"}">${p.live.dry ? "THỬ" : "THẬT"}</span>
+      </div><div class="pr2">${res}</div>${p.note ? `<div class="pr2 why">${esc(p.note)}</div>` : ""}${p.live ? `<div class="pr2 lv"><span class="bd ${p.live.dry ? "na" : "sm"}">${p.live.dry ? "THỬ" : "THẬT"}</span>
         mua ${sol2usd(p.live.spent_sol, p)}${p.live.entry_vs_paper !== undefined ? ` · giá vào lệch <b class="${p.live.entry_vs_paper > 0 ? "dn" : "up"}">${pct(p.live.entry_vs_paper)}</b> so với paper` : ""}
         ${p.live.sells ? ` · đã thu ${sol2usd(p.live.back_sol, p)}` : ""}${p.live.result !== undefined ? ` · kết quả thật <b class="${p.live.result > 0 ? "up" : "dn"}">${pct(p.live.result)}</b> (paper ${pct(p.ratio - 1)})` : ""}</div>` : ""}</div>`;
   }).join("");

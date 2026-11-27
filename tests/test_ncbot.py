@@ -63,14 +63,15 @@ def test_a_strong_coin_gets_scored_and_paper_bought_after_the_latency(tmp_path, 
     assert [r["chk"] for r in sc] == [60] and json.loads(sc[0]["features"])["buyers"] >= 10
     assert json.loads(st.q("SELECT evidence FROM nc_signal WHERE mint=? AND kind='SCORE'", (MINT,))[0]["evidence"])["score"] >= 55
     pos = st.q("SELECT * FROM nc_paper WHERE mint=?", (MINT,))
-    assert {p["cfg"] for p in pos} == set(B.OPEN_PLANS) and {p["status"] for p in pos} == {"pending"}
+    assert {p["cfg"] for p in pos} == set(B.OPEN_PLANS) and {p["status"] for p in pos if p["cfg"] != "DD"} == {"pending"}
+    assert next(p for p in pos if p["cfg"] == "DD")["status"] == "wait"                 # DD: the X / sniper check first
     assert abs(pos[0]["size_sol"] - 10 / 250) < 1e-9                     # ~10 USD in SOL at the entry
     e.put("x1", 300, logs(trade(W[0], 0.2, 5_000_000, ts=T0 + 63, vsol=vs, vtok=vt)), T0 + 63)   # before the latency: no fill
     e.step(drain(e))
-    assert {p["status"] for p in st.q("SELECT status FROM nc_paper")} == {"pending"}
+    assert {p["status"] for p in st.q("SELECT status FROM nc_paper WHERE cfg != 'DD'")} == {"pending"}
     e.put("x2", 301, logs(trade(W[1], 0.2, 5_000_000, ts=T0 + 75, vsol=vs, vtok=vt)), T0 + 75)
     e.step(drain(e))
-    assert {p["status"] for p in st.q("SELECT status FROM nc_paper")} == {"open"}
+    assert {p["status"] for p in st.q("SELECT status FROM nc_paper WHERE cfg != 'DD'")} == {"open"}
     e.put("x3", 302, logs(trade(W[2], 5.0, 1_000_000, ts=T0 + 90, vsol=vs * 2, vtok=vt // 2)), T0 + 90)   # ~x4
     e.step(drain(e))
     b = st.q("SELECT * FROM nc_paper WHERE cfg='B'")[0]
@@ -155,3 +156,98 @@ def test_fixed_costs_are_in_the_result_and_the_real_fills_sit_beside_the_paper(t
     x = B.positions(st)[0]
     assert x["live"]["dry"] is False and abs(x["live"]["entry_vs_paper"] - (0.0421 / 1e6 / 0.00000004 - 1)) < 1e-3   # paid 5 % more
     assert abs(x["live"]["result"] - (0.06 / 0.0421 - 1)) < 1e-4 and x["live"]["sells"] == 1
+
+
+# ---------------------------------------------------------------------------------------------------------- plan DD
+def test_x_link_kinds():
+    assert B.x_link(None) == ("none", None)
+    assert B.x_link("https://x.com/devguy") == ("profile", "devguy")
+    assert B.x_link("https://twitter.com/devguy/") == ("profile", "devguy")
+    assert B.x_link("https://x.com/elonmusk/status/123?s=20") == ("tweet", "elonmusk")
+    assert B.x_link("https://x.com/i/communities/1789") == ("community", "1789")
+    assert B.x_link("https://x.com/search?q=abc")[0] == "other"
+    assert B.x_link("https://t.me/group")[0] == "other"
+
+
+def test_xcheck_without_api_needs_an_own_profile():
+    xc = B.XCheck(meta=lambda uri: {"twitter": uri})
+    assert xc.check("https://x.com/devguy")["ok"] is True
+    assert xc.check("https://x.com/someone/status/1")["ok"] is False
+    assert xc.check(None)["ok"] is False and B.XCheck(meta=lambda u: None).check("u")["ok"] is False
+
+
+def test_xcheck_with_api_needs_an_account_that_has_been_active():
+    class X:
+        enabled = True
+
+        def __init__(self, u):
+            self.u = u
+
+        def user(self, h, fields=""):
+            return self.u
+    old = {"created_at": "2020-01-01T00:00:00Z", "public_metrics": {"tweet_count": 500, "followers_count": 900}}
+    new = {"created_at": "2099-01-01T00:00:00Z", "public_metrics": {"tweet_count": 3, "followers_count": 1}}
+    meta = lambda uri: {"twitter": "https://x.com/devguy"}
+    assert B.XCheck(meta, X(old)).check("u")["ok"] is True
+    assert B.XCheck(meta, X(new)).check("u")["ok"] is False
+    assert B.XCheck(meta, X(None)).check("u")["ok"] is False                     # suspended / gone
+
+
+def _dd(tmp_path, monkeypatch, now, x_ok=True, hot=False):
+    st, e, vs, vt = _strong(tmp_path, monkeypatch, now)
+    dd = next(p for p in e.bot.pos[MINT] if p["cfg"] == "DD")
+    e.bot.xcheck.res[MINT] = {"kind": "profile", "ok": x_ok, "why": "có X @dev" if x_ok else "dev không gắn X"}
+    c = e.coins[MINT]
+    c.snipe5.clear(), c.slot_buyers.clear(), c.tx_buyers.clear()          # the fixture's first-seconds buyers: not snipers here
+    if hot:                                                              # 3 snipers holding 6 % of the supply
+        for i, w in enumerate((addr(900), addr(901), addr(902))):
+            c.snipe5.add(w)
+            c.hold[w] = 0.02 * P.SUPPLY
+        c.row["mc_sol"] = 200.0                                          # 200 SOL x 250 USD = 50K USD > 10K
+    return st, e, vs, vt, dd, c
+
+
+def test_dd_skips_a_coin_without_its_own_x(tmp_path, monkeypatch):
+    now = [T0 + 5]
+    st, e, vs, vt, dd, c = _dd(tmp_path, monkeypatch, now, x_ok=False)
+    now[0] += 1
+    e.step([])
+    assert dd["status"] == "closed" and dd["ratio"] is None and "không gắn X" in dd["reason"]
+
+
+def test_dd_enters_at_once_when_x_is_ok_and_snipers_are_gone(tmp_path, monkeypatch):
+    now = [T0 + 5]
+    st, e, vs, vt, dd, c = _dd(tmp_path, monkeypatch, now)
+    now[0] += 1
+    e.step([])
+    assert dd["status"] == "pending" and dd["due_t"] == now[0] + B.LATENCY_S
+    e.put("x2", 301, logs(trade(W[1], 0.2, 5_000_000, ts=now[0] + 11, vsol=vs, vtok=vt)), now[0] + 11)
+    e.step(drain(e))
+    assert dd["status"] == "open"
+
+
+def test_dd_waits_while_snipers_hold_above_10k_then_enters_after_they_dump(tmp_path, monkeypatch):
+    now = [T0 + 5]
+    st, e, vs, vt, dd, c = _dd(tmp_path, monkeypatch, now, hot=True)
+    now[0] += 1
+    e.step([])
+    assert dd["status"] == "wait" and "sniper" in dd["reason"]
+    for w in list(c.snipe5)[:2]:                                         # two of them sell everything
+        c.hold[w] = 0.0
+    now[0] += 120
+    e.step([])
+    assert dd["status"] == "pending"
+    assert "chờ" in st.q("SELECT note FROM nc_paper WHERE id=?", (dd["id"],))[0]["note"]
+
+
+def test_dd_gives_up_when_snipers_never_dump(tmp_path, monkeypatch):
+    now = [T0 + 5]
+    st, e, vs, vt, dd, c = _dd(tmp_path, monkeypatch, now, hot=True)
+    now[0] += B.DD_WAIT_S + 5
+    e.step([])
+    assert dd["status"] == "closed" and dd["ratio"] is None and "quá 30 phút" in dd["reason"]
+
+
+def test_livebot_ignores_dd(tmp_path, monkeypatch):
+    from insiders import livebot
+    assert "if p.get(\"cfg\") != \"E\"" in open(livebot.__file__, encoding="utf-8").read()   # real money follows E only
