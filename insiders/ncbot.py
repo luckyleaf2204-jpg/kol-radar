@@ -98,6 +98,16 @@ def x_link(url: str | None) -> tuple[str, str | None]:
     return "profile", h
 
 
+def own_handle(handle: str | None, names: tuple) -> bool:
+    """The X handle carries the coin's symbol or name (>= 3 letters): the project's own account, not a borrowed post."""
+    h = "".join(ch for ch in (handle or "").lower() if ch.isalnum())
+    for n in names or ():
+        k = "".join(ch for ch in (n or "").lower() if ch.isalnum())
+        if len(k) >= 3 and (k in h or (len(h) >= 4 and h in k)):
+            return True
+    return False
+
+
 def snipers_holding(c) -> tuple[int, float]:
     """Snipers (creation slot, the creation tx, first 5 s; not the dev) still holding: (wallets, share of supply)."""
     ws = (c.snipe5 | c.slot_buyers | c.tx_buyers) - {c.creator}
@@ -115,14 +125,14 @@ class XCheck:
         self.res: dict[str, dict] = {}
         self.stat = {"checked": 0, "x_lookups": 0, "x_error": None}
 
-    def ask(self, mint: str, uri: str | None) -> None:
+    def ask(self, mint: str, uri: str | None, names: tuple = ()) -> None:
         if mint not in self.res:
             try:
-                self.q.put_nowait((mint, uri))
+                self.q.put_nowait((mint, uri, names))
             except queue.Full:
                 self.res[mint] = {"kind": "meta?", "ok": False, "why": "hàng đợi kiểm tra đầy"}
 
-    def check(self, uri: str | None) -> dict:
+    def check(self, uri: str | None, names: tuple = ()) -> dict:
         if self.meta is None:
             from insiders.newcoins import metadata
             self.meta = metadata
@@ -130,6 +140,8 @@ class XCheck:
         if m is None:
             return {"kind": "meta?", "ok": False, "why": "không đọc được metadata"}
         kind, handle = x_link(m.get("twitter"))
+        if kind == "tweet" and own_handle(handle, names):       # a post of the project's own account (@retrofunlive for Retro)
+            kind = "profile"
         out = {"kind": kind, "handle": handle}
         if kind == "none":
             return {**out, "ok": False, "why": "dev không gắn X"}
@@ -165,11 +177,11 @@ class XCheck:
     def run(self, stop: threading.Event) -> None:
         while not stop.is_set():
             try:
-                mint, uri = self.q.get(timeout=1)
+                mint, uri, names = self.q.get(timeout=1)
             except queue.Empty:
                 continue
             try:
-                self.res[mint] = self.check(uri)
+                self.res[mint] = self.check(uri, names)
             except Exception as e:
                 self.res[mint] = {"kind": "meta?", "ok": False, "why": f"lỗi kiểm tra {type(e).__name__}"}
             self.stat["checked"] += 1
@@ -301,7 +313,7 @@ class PaperBot:
             p = {"id": cur.lastrowid, "mint": c.mint, "symbol": c.row.get("symbol"), "cfg": name, "due_t": due, "status": status,
                  "reason": why, "signal_t": t, "size_sol": size, "peak": 1.0, "sold": 0.0, "got_sol": 0.0, "stage": 0, "mode": "curve"}
             if wait:
-                self.xcheck.ask(c.mint, c.row.get("uri"))
+                self.xcheck.ask(c.mint, c.row.get("uri"), (c.row.get("symbol"), c.row.get("name")))
             self.pos.setdefault(c.mint, []).append(p)
             if self.live is not None:
                 self.live.paper_event("open", p)                 # the real bot buys at once (only queued here)

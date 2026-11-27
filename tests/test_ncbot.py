@@ -174,6 +174,9 @@ def test_xcheck_without_api_needs_an_own_profile():
     assert xc.check("https://x.com/devguy")["ok"] is True
     assert xc.check("https://x.com/someone/status/1")["ok"] is False
     assert xc.check(None)["ok"] is False and B.XCheck(meta=lambda u: None).check("u")["ok"] is False
+    assert xc.check("https://x.com/retrofunlive/status/9", ("Retro", "Retro"))["ok"] is True     # the project's own post
+    assert xc.check("https://x.com/elonmusk/status/9", ("Retro", "Retro"))["ok"] is False
+    assert B.own_handle("carrysolfun", ("CARRY", "Carry the bag")) and not B.own_handle("cnn", ("AI", "Ai"))
 
 
 def test_xcheck_with_api_needs_an_account_that_has_been_active():
