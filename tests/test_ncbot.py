@@ -254,3 +254,47 @@ def test_dd_gives_up_when_snipers_never_dump(tmp_path, monkeypatch):
 def test_livebot_ignores_dd(tmp_path, monkeypatch):
     from insiders import livebot
     assert "if p.get(\"cfg\") != \"E\"" in open(livebot.__file__, encoding="utf-8").read()   # real money follows E only
+
+
+def _f(tmp_path, now, vsol=30_500_000_000, vtok=1_055_000_000_000_000, last=T0 + 40):
+    st, e = eng(tmp_path)
+    e.now = lambda: now[0]
+    e.sol_usd = 250.0
+    e.put("c", 100, logs(create()), T0 + 1)
+    e.put("b1", 101, logs(trade(W[0], 0.5, 18_000_000, ts=last, vsol=vsol, vtok=vtok)), last + 1)
+    e.step(drain(e))
+    now[0] = T0 + 46
+    e.step([])
+    return st, e
+
+
+def test_plan_f_buys_any_live_coin_at_45s_in_the_mc_band_and_stops_at_minus_20(tmp_path):
+    now = [T0 + 41]
+    st, e = _f(tmp_path, now)                                            # ~29 SOL x 250 USD = ~7K USD
+    f = st.q("SELECT * FROM nc_paper WHERE cfg='F'")
+    assert len(f) == 1 and f[0]["status"] == "pending" and f[0]["due_t"] == T0 + 46 + B.F_LATENCY_S and "MC $7" in f[0]["note"]
+    assert not st.q("SELECT 1 FROM nc_paper WHERE cfg != 'F'")           # no SCORE: the other plans stay out
+    e.put("x1", 300, logs(trade(W[1], 0.1, 3_000_000, ts=T0 + 50, vsol=30_500_000_000, vtok=1_055_000_000_000_000)), T0 + 50)
+    e.step(drain(e))
+    assert st.q("SELECT status FROM nc_paper WHERE cfg='F'")[0]["status"] == "open"
+    e.put("x2", 301, logs(trade(W[2], 2.0, 300_000_000, buy=False, ts=T0 + 60, vsol=27_000_000_000, vtok=1_190_000_000_000_000)), T0 + 60)
+    e.step(drain(e))
+    p = st.q("SELECT * FROM nc_paper WHERE cfg='F'")[0]
+    assert p["status"] == "closed" and p["reason"] == "cắt lỗ -20%" and p["ratio"] < 0.8
+    assert B.report(st)["configs"]["F"]["closed"] == 1
+
+
+def test_plan_f_skips_coins_out_of_the_band_or_already_quiet(tmp_path):
+    now = [T0 + 41]
+    st, _ = _f(tmp_path / "a", now, vsol=60_000_000_000, vtok=536_000_000_000_000)   # ~28K USD
+    assert not st.q("SELECT 1 FROM nc_paper WHERE cfg='F'")
+    now2 = [T0 + 5]
+    st2, e2 = eng(tmp_path / "c")
+    e2.now = lambda: now2[0]
+    e2.sol_usd = 250.0
+    e2.put("c", 100, logs(create()), T0 + 1)
+    e2.step(drain(e2))
+    e2.coins[MINT].last_t = T0 - 100                                     # last trade long ago: not alive
+    now2[0] = T0 + 46
+    e2.step([])
+    assert not st2.q("SELECT 1 FROM nc_paper WHERE cfg='F'")

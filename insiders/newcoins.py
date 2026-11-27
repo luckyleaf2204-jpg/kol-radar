@@ -202,7 +202,7 @@ class SmartBook:
 class Coin:
     __slots__ = ("mint", "creator", "t0", "seen", "buyers", "smart", "keys", "first_buy", "signals", "dev_tokens", "dev_sold",
                  "create_slot", "slot_buyers", "early_buyers", "row", "dirty", "tx_buyers", "snipe5", "maxp", "minp", "last_t",
-                 "migrated", "obs", "hold", "vs", "scored")
+                 "migrated", "obs", "hold", "vs", "scored", "fchk")
 
     def __init__(self, row: dict):
         self.mint, self.creator, self.t0, self.row = row["mint"], row["creator"], row["t_create"], row
@@ -217,6 +217,7 @@ class Coin:
         self.hold: dict[str, float] = {}                        # wallet -> tokens held (from the trades seen)
         self.vs = None                                          # (virtual SOL, virtual tokens) after the last trade
         self.scored: set = set()                                # score checkpoints done
+        self.fchk = False                                       # paper plan F: its one look at 45 s is done
 
 
 class Engine:
@@ -344,6 +345,10 @@ class Engine:
                 self._observe(db, c.mint, c.t0, now, c.obs, self._price_state(c), self._feat(c))
                 if c.row["platform"] == "pump.fun" and len(c.scored) < len(ncbot.CHECKS):
                     ncbot.evaluate(self, db, c, now)            # the "Điểm chú ý" checkpoints (+ paper entries)
+                if c.row["platform"] == "pump.fun" and not c.fchk and now >= c.t0 + ncbot.F_AGE_S:
+                    c.fchk = True                               # plan F: one look; a coin recovered late is skipped
+                    if now - c.t0 <= ncbot.F_AGE_S + 15:
+                        self.bot.open_f(db, c, now)
                 if now - c.t0 > WINDOW_S:                     # the window is over: frozen, kept for history
                     c.row["closed"], c.dirty = 1, True
                 if c.dirty:

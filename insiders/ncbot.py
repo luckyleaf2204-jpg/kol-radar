@@ -25,7 +25,12 @@ Plan DD (the owner's entry filter, paper, 2026-11-27): same exits as E, but the 
   - snipers (creation slot / same tx / first 5 s, not the dev) still holding: >= DD_SNIPER_WALLETS wallets and
     >= DD_SNIPER_SHARE of the supply while the MC is > DD_MC_USD: likely to dump, so no entry now; it waits until they
     have sold (or the MC is back under DD_MC_USD) and the gates still pass, at most DD_WAIT_S, else skipped.
-First check on 141 signals (tools/check_dd.py): snipers holding + MC > 10K = 0 wins of 11 (B) / 7 (E)."""
+First check on 141 signals (tools/check_dd.py): snipers holding + MC > 10K = 0 wins of 11 (B) / 7 (E).
+
+Plan F (paper, 2026-11-27): NOT tied to SCORE. Every pump.fun coin still trading at F_AGE_S (45 s) whose MC is
+F_MC_LO..F_MC_HI USD ($6-10K) is bought F_LATENCY_S later; stop -20 %, from +20 % a 20 % trailing stop, at most 15 min.
+The only cell that was positive in the replay of ~12 000 coins against a random-entry baseline (+1.5 % without the
+top 3 at 3 s latency; the baseline lost 6-10 %): kept on paper to confirm or kill it, never followed by the real bot."""
 from __future__ import annotations
 
 import json
@@ -58,6 +63,8 @@ CONFIGS = {                                                    # exit plans; A, 
     "B": {"tp": 2.0, "sl": 0.40, "hold": 1800, "label": "so sánh: chốt x2 · cắt -40% · tối đa 30 phút"},
     "DD": {"scale": True, "sl": 0.35, "first": 2.0, "part1": 0.5, "second": 5.0, "part2": 0.25, "trail": 0.40, "entry": "dd",
            "label": "như E, nhưng chỉ vào coin dev có X riêng; sniper còn ôm hàng mà MC > $10K thì chờ chúng xả rồi mới vào"},
+    "F": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "f",
+          "label": "mọi coin 45 giây tuổi có MC $6-10K (không cần điểm): cắt -20% · từ +20% trailing -20% · tối đa 15 phút"},
     "A": {"tp": 1.5, "sl": 0.30, "hold": 900, "label": "(cũ) chốt +50% · cắt -30% · 15 phút"},
     "C": {"arm": 1.3, "trail": 0.25, "sl": 0.35, "hold": 3600, "label": "(cũ) trailing từ +30% bám đỉnh -25% · 60 phút"},
     "D": {"tp": 3.0, "sl": 0.50, "hold": 3600, "label": "(cũ) chốt x3 · cắt -50% · 60 phút"},
@@ -67,6 +74,9 @@ DD_MC_USD = float(os.environ.get("NC_DD_MC_USD") or 10_000)
 DD_SNIPER_WALLETS, DD_SNIPER_SHARE, DD_SNIPER_MIN = 2, 0.03, 0.001   # >= 2 wallets each holding >= 0.1 %, together >= 3 %
 DD_WAIT_S, DD_META_S = 1800, 25                                 # longest wait for the snipers; for the metadata / X check
 DD_X_MIN_DAYS, DD_X_MIN_TWEETS = 30, 20
+F_AGE_S, F_ALIVE_S = 45, 60                                     # F: age of the check; a trade in the last 60 s = still alive
+F_MC_LO, F_MC_HI = 6_000.0, 10_000.0
+F_LATENCY_S = float(os.environ.get("NC_F_LATENCY_S") or 3)
 
 
 def x_link(url: str | None) -> tuple[str, str | None]:
@@ -318,6 +328,23 @@ class PaperBot:
             if self.live is not None:
                 self.live.paper_event("open", p)                 # the real bot buys at once (only queued here)
 
+    def open_f(self, db, c, now: float) -> bool:
+        """Plan F: one look at F_AGE_S; buys when the coin still trades and its MC is in the band (no score, no live bot)."""
+        px = self.sol_usd()
+        if not px or not c.last_t or now - c.last_t > F_ALIVE_S or not c.row.get("mc_sol"):
+            return False
+        if not F_MC_LO <= c.row["mc_sol"] * px < F_MC_HI:
+            return False
+        size, due = round(PAPER_USD / px, 6), now + F_LATENCY_S
+        cur = db.execute("INSERT INTO nc_paper (mint, symbol, cfg, signal_t, due_t, score, minute, size_sol, status, sold, got_sol, "
+                         "stage, mode, note) VALUES (?,?,'F',?,?,0,?,?,'pending',0,0,0,'curve',?)",
+                         (c.mint, c.row.get("symbol"), now, due, round((now - c.t0) / 60, 2), size,
+                          f"MC ${c.row['mc_sol'] * px / 1000:.1f}K lúc {now - c.t0:.0f} giây"))
+        self.pos.setdefault(c.mint, []).append({"id": cur.lastrowid, "mint": c.mint, "symbol": c.row.get("symbol"), "cfg": "F",
+                                                "due_t": due, "status": "pending", "signal_t": now, "size_sol": size, "peak": 1.0,
+                                                "sold": 0.0, "got_sol": 0.0, "stage": 0, "mode": "curve"})
+        return True
+
     def _set(self, db, p, **kw):
         p.update(kw)
         db.execute(f"UPDATE nc_paper SET {', '.join(k + '=?' for k in kw)} WHERE id=?", (*kw.values(), p["id"]))
@@ -495,7 +522,7 @@ def report(store, since: float = 0, engine=None) -> dict:
            "signals": len({r["mint"] for r in rows}), "since": since}
     for name, cfg in CONFIGS.items():
         rs = [r for r in rows if r["cfg"] == name]
-        if not rs and name not in OPEN_PLANS:
+        if not rs and name not in OPEN_PLANS + ("F",):
             continue
         done = [r for r in rs if r["status"] == "closed" and r["ratio"] is not None]
         nets = [r["ratio"] - 1 for r in done]
