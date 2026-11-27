@@ -64,7 +64,7 @@ def test_a_strong_coin_gets_scored_and_paper_bought_after_the_latency(tmp_path, 
     assert json.loads(st.q("SELECT evidence FROM nc_signal WHERE mint=? AND kind='SCORE'", (MINT,))[0]["evidence"])["score"] >= 55
     pos = st.q("SELECT * FROM nc_paper WHERE mint=?", (MINT,))
     assert {p["cfg"] for p in pos} == set(B.OPEN_PLANS) and {p["status"] for p in pos} == {"pending"}
-    assert abs(pos[0]["size_sol"] - 7.5 / 250) < 1e-9                    # ~7.5 USD in SOL at the entry
+    assert abs(pos[0]["size_sol"] - 10 / 250) < 1e-9                     # ~10 USD in SOL at the entry
     e.put("x1", 300, logs(trade(W[0], 0.2, 5_000_000, ts=T0 + 63, vsol=vs, vtok=vt)), T0 + 63)   # before the latency: no fill
     e.step(drain(e))
     assert {p["status"] for p in st.q("SELECT status FROM nc_paper")} == {"pending"}

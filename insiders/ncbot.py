@@ -30,7 +30,7 @@ from insiders import pumplog as P
 
 CHECKS = (60, 180, 300, 600)                                   # seconds after creation
 SCORE_MIN = int(os.environ.get("NC_SCORE_MIN") or 65)
-PAPER_USD = float(os.environ.get("NC_PAPER_USD") or 7.5)       # size of one paper buy (the user: 5-10 USD)
+PAPER_USD = float(os.environ.get("NC_PAPER_USD") or 10)        # size of one buy: the user plans ~10 USD for the real bot
 SIZE_SOL = float(os.environ.get("NC_PAPER_SOL") or 0.03)       # used when the SOL price is not known yet
 LATENCY_S = float(os.environ.get("NC_PAPER_LATENCY_S") or 10)
 FEE = 0.0125                                                   # pump.fun fee + creator fee, each side (approx.)
