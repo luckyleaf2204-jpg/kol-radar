@@ -11,6 +11,7 @@ Signals (one row per coin and kind; evidence kept, no blended score):
   SMART_MONEY  a buyer is on the Smart Money watchlist (Early Smart Money research, CREATOR_GROUP never)
   MULTI_WALLET >= MULTI_MIN buyers in the first 15 min that are not known to share an owner / bot group
   HIGH_ALERT   >= 2 Smart Money buyers, or Smart Money + MULTI_WALLET
+  DEV_WATCH    the creator is a watched dev wallet, or was funded by one (insiders.devwatch)
   RISK         creator bought >= 10 % of supply, >= 3 wallets bought in the creation slot (bundle), creator sold,
                or the creator belongs to a CREATOR_GROUP"""
 from __future__ import annotations
@@ -202,7 +203,7 @@ class SmartBook:
 class Coin:
     __slots__ = ("mint", "creator", "t0", "seen", "buyers", "smart", "keys", "first_buy", "signals", "dev_tokens", "dev_sold",
                  "create_slot", "slot_buyers", "early_buyers", "row", "dirty", "tx_buyers", "snipe5", "maxp", "minp", "last_t",
-                 "migrated", "obs", "hold", "vs", "scored", "fchk", "tr", "pb", "xs_done", "xs_n", "mdone")
+                 "migrated", "obs", "hold", "vs", "scored", "fchk", "tr", "pb", "xs_done", "xs_n", "mdone", "dwq")
 
     def __init__(self, row: dict):
         self.mint, self.creator, self.t0, self.row = row["mint"], row["creator"], row["t_create"], row
@@ -222,6 +223,7 @@ class Coin:
         from insiders.flow import Pullback
         self.pb, self.xs_done, self.xs_n = Pullback(), set(), 0
         self.mdone = False                                      # paper plan M: its one entry (or never) is decided
+        self.dwq = False                                        # dev watch: the creator's funder was asked for
 
 
 class Engine:
@@ -235,10 +237,15 @@ class Engine:
         self.sig_lat: deque = deque(maxlen=2000)                # seen_at - trade block time
         self.last_retention = 0.0
         self.sol_usd, self.sol_usd_ts = None, 0.0               # SOL price in USD (Jupiter, free), for display only
+        self.pending_alerts: list = []                          # alerts raised outside _trade (dev watch at creation)
         self.late: dict[str, dict] = {}                        # closed coins (120 min .. 24 h): price only, for the snapshots
         from insiders.ncbot import PaperBot
         self.bot = PaperBot(store, now, sol_usd=lambda: self.sol_usd)   # PAPER only: nothing is signed or sent
         self.bot.book = self.book
+        from insiders.devwatch import DevWatch
+        from insiders.gradwatch import GradWatch
+        self.dw = DevWatch(store, now=now)                      # rpc + side thread set in site.py
+        self.grad = GradWatch(store, now=now)                   # prices after graduation (side thread in site.py)
         self.recover()
 
     # -- restart: coins younger than the window come back with their trades (no double count, keys rebuilt)
@@ -341,7 +348,7 @@ class Engine:
                     if e["ev"] == "create":
                         self._create(db, e, sig, slot, seen)
                     elif e["ev"] == "complete":
-                        self._complete(e)
+                        self._complete(db, e, seen)
                     else:
                         alerts += self._trade(db, e, sig, slot, seen)
             from insiders import ncbot
@@ -352,6 +359,8 @@ class Engine:
                 if c.row["platform"] == "pump.fun" and len(c.tr) != c.xs_n and not set(ncbot.XS_PLANS) <= c.xs_done:
                     c.xs_n = len(c.tr)                          # plans X / S: judged on each new trade
                     ncbot.xs_eval(self, db, c)
+                if c.row["platform"] == "pump.fun" and not c.dwq and self.sol_usd and c.row.get("mc_sol"):
+                    self.dw.look(c, c.row["mc_sol"] * self.sol_usd)   # dev watch: who funded the creator
                 if c.row["platform"] == "pump.fun" and not c.mdone:
                     self.bot.m_look(db, c, now)                 # plan M: own X + MC $5-7K
                 if c.row["platform"] == "pump.fun" and not c.fchk and now >= c.t0 + ncbot.F_AGE_S:
@@ -367,6 +376,8 @@ class Engine:
                     del self.coins[c.mint]
                     self.late[c.mint] = {"t0": c.t0, **self._price_state(c), "std": c.row["platform"] == "pump.fun",
                                          "feat": self._feat(c), "done": set(c.obs)}
+            alerts += self.dw.poll(self, db, now) + self.pending_alerts
+            self.pending_alerts = []
             self.bot.tick(db, self.coins, now)
             for m, L in list(self.late.items()):
                 self._observe(db, m, L["t0"], now, L["done"], L, L["feat"])
@@ -407,6 +418,8 @@ class Engine:
         self._signal(db, c, "NEW", t0, seen, [e["creator"]], {"creator": e["creator"], "name": row["name"], "symbol": row["symbol"]})
         if "CREATOR_GROUP" in cr.get("flags", []):
             self._signal(db, c, "RISK", t0, seen, [e["creator"]], {"why": "creator thuộc CREATOR_GROUP (nhóm phát hành có liên kết đã xác minh)"})
+        if row["platform"] == "pump.fun":
+            self.pending_alerts += self.dw.on_create(self, db, c, seen)   # dev watch: a watched wallet created it
 
     def _trade(self, db, e, sig, slot, seen) -> list:
         c = self.coins.get(e["mint"])
@@ -510,8 +523,16 @@ class Engine:
         return out
 
     # -- observation round: snapshots only, never read by a signal rule
-    def _complete(self, e) -> None:
+    def _complete(self, db, e, seen: float | None = None) -> None:
         c = self.coins.get(e["mint"])
+        t = e.get("ts") or seen or self.now()
+        if c is not None:
+            mc = c.row.get("mc_sol") * self.sol_usd if c.row.get("mc_sol") and self.sol_usd else None
+            self.grad.add(db, c.mint, c.row.get("symbol"), t, mc, self.sol_usd)
+        else:
+            r = db.execute("SELECT symbol FROM nc_coin WHERE mint=?", (e["mint"],)).fetchone()
+            if r is not None:                                   # a coin of the stream (older than the 120-minute window)
+                self.grad.add(db, e["mint"], r[0], t, None, self.sol_usd)
         if c is not None:
             c.migrated = True
         elif e["mint"] in self.late:

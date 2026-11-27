@@ -175,6 +175,15 @@ def top_buyers(trades: list, t: float, n: int = 3) -> list[str]:
     return [w for w, _ in sorted(by.items(), key=lambda kv: -kv[1])[:n]]
 
 
+def halves(rows: list[dict]) -> list | None:
+    """Expectancy of the first and the second half of the positions in entry order (the same rule must hold in both)."""
+    xs = [x["ratio"] - 1 for x in sorted(rows, key=lambda x: x.get("signal_t") or x.get("exit_t") or 0)]
+    if len(xs) < 10:
+        return None
+    h = len(xs) // 2
+    return [round(st.mean(xs[:h]), 4), round(st.mean(xs[h:]), 4)]
+
+
 def metrics(rows: list[dict]) -> dict:
     """The owner's required figures from closed positions: ratio (net multiple), peak, trough, exit_t, reason."""
     r = [x["ratio"] - 1 for x in rows]
@@ -194,5 +203,5 @@ def metrics(rows: list[dict]) -> dict:
             "profit_factor": round(sum(wins) / -sum(losses), 3) if losses and sum(losses) < 0 else None,
             "max_dd": round(dd, 4), "no_top3": round(st.mean(sorted(r)[:-3]), 4) if len(r) > 3 else None,
             "mfe_median": round(st.median(mfe), 4) if mfe else None, "mae_median": round(st.median(mae), 4) if mae else None,
-            "rug": round(sum(1 for v in r if v <= -0.7) / len(r), 3),
+            "rug": round(sum(1 for v in r if v <= -0.7) / len(r), 3), "halves": halves(rows),
             "no_exit": round(sum(1 for x in rows if "không có giá" in (x.get("reason") or "")) / len(r), 3)}

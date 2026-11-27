@@ -263,6 +263,17 @@ MIGRATIONS = [
     """
     ALTER TABLE nc_paper ADD COLUMN trough REAL;
     """,
+    # v13 (2026-11-28): prices after graduation (research data) and the dev watch (watched wallets, hits). New tables only.
+    """
+    CREATE TABLE IF NOT EXISTS nc_grad (
+        mint TEXT PRIMARY KEY, symbol TEXT, t_grad REAL, grad_mc_usd REAL, sol_usd REAL, n INTEGER, last_t REAL, done INTEGER);
+    CREATE TABLE IF NOT EXISTS nc_grad_px (mint TEXT, t REAL, usd REAL, PRIMARY KEY (mint, t)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS dev_watch (
+        wallet TEXT PRIMARY KEY, role TEXT, coin TEXT, symbol TEXT, added_t REAL, status TEXT, note TEXT);
+    CREATE TABLE IF NOT EXISTS dev_hit (
+        mint TEXT PRIMARY KEY, symbol TEXT, t REAL, creator TEXT, matched TEXT, how TEXT, mc_usd REAL, note TEXT);
+    CREATE INDEX IF NOT EXISTS dh_t ON dev_hit (t);
+    """,
 ]
 
 

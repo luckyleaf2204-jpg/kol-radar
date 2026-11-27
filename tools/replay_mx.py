@@ -75,7 +75,7 @@ def main() -> None:
                 time.sleep(1.5 * (k + 1))
         raise OSError("metadata")
     xc = B.XCheck(meta=lambda uri: N.metadata(uri, get=get))
-    with ThreadPoolExecutor(4) as ex:
+    with ThreadPoolExecutor(3) as ex:
         xs = list(ex.map(lambda c: xc.check(coins[c[0]][1], (coins[c[0]][2], coins[c[0]][3])), cand))
     rows = []
     for (m, i), x in zip(cand, xs):

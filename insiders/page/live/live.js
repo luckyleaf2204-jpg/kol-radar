@@ -8,8 +8,8 @@ const LS = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* private mode */ } },
 };
 // the strongest opportunity label wins; RISK is never an opportunity label
-const PRIORITY = ["HIGH_ALERT", "SMART_MONEY", "MULTI_WALLET", "EARLY_BUY", "NEW"];
-const TXT = { HIGH_ALERT: "HIGH ALERT", SMART_MONEY: "SMART", MULTI_WALLET: "MULTI", EARLY_BUY: "EARLY BUY", NEW: "NEW", RISK: "RỦI RO" };
+const PRIORITY = ["DEV_WATCH", "HIGH_ALERT", "SMART_MONEY", "MULTI_WALLET", "EARLY_BUY", "NEW"];
+const TXT = { HIGH_ALERT: "HIGH ALERT", SMART_MONEY: "SMART", MULTI_WALLET: "MULTI", EARLY_BUY: "EARLY BUY", NEW: "NEW", RISK: "RỦI RO", DEV_WATCH: "DEV CŨ" };
 const CHIPS = [["FOCUS", "⭐ Đáng chú ý"], ["", "Tất cả"], ["EARLY_BUY", "Early Buy"], ["SMART_MONEY", "Smart Money"], ["HIGH_ALERT", "High Alert"], ["RISK", "Rủi ro"]];
 const FOCUS_AGE = 900;                                     // "Đáng chú ý": Smart Money bought, no risk warning, younger than 15 min
 const TWO_AGE = 7200;                                      // >= 2 watched wallets in one coin: kept in "Đáng chú ý" for its whole window
@@ -229,7 +229,7 @@ function evidence(s) {
   if (s.kind === "EARLY_BUY") return `${short(e.wallet, 5)} mua ${usd(e.sol)}, ${fmt(e.sec_after_create, 1)}s sau khi tạo`;
   if (s.kind === "SMART_MONEY") return (e.wallets || []).map((w) => `#${w.rank} ${short(w.wallet, 4)}${w.multi ? " (đa coin)" : ""}`).join(", ") + (e.last ? ` · mới nhất ${usd(e.last.sol)} phút ${fmt(e.last.minute, 1)}` : "");
   if (s.kind === "MULTI_WALLET") return `${e.buyers_15m} ví mua trong 15′, ${e.independent_groups} nhóm độc lập (${esc(e.note || "")})`;
-  if (s.kind === "HIGH_ALERT") return esc(e.why || "");
+  if (s.kind === "HIGH_ALERT" || s.kind === "DEV_WATCH") return esc(e.why || "");
   return "";
 }
 function timeline(c) {

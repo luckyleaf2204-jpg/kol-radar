@@ -1,0 +1,666 @@
+{
+ "built_at": 1795815686,
+ "source": "devnet.json",
+ "wallets": {
+  "2TV3CoJwWweKk2AxbS1Mv74VNgrwzUrcJ4uVE8ihzQKi": {
+   "role": "creator",
+   "mint": "55jZEPqZcprVUHd5aqPQUjkyWY9GPFn2p4WXgTLfpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "H37jBj8pRe8nnjCDkdZMrgeHQtXSpAzrx34uFfSGrEcu": {
+   "role": "creator",
+   "mint": "DbbNzTsL8yLR3UNxAdmbbzRnP1nxZq5BxmEAixNipump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "C4Ua2FtLzoRGVK9k87J5xgVLWNH1EL3Q9hQZy3fvPnhQ": {
+   "role": "creator",
+   "mint": "H57gd4TRhsmhg5brTe2bygibAKp2btwS1uEStoUrpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "F2Bx3jXCwQ9mWKWJNduV5uuuXWEBxx1b8UgZjFAFqomE": {
+   "role": "creator",
+   "mint": "HGwdb6RQsMTqXpjBiy5BEAXHcpanmJr3c1Dj84r5pump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "8jQ41S3AdHM5mmXhxwVtJjis223WraSPc2nNx3nmVJdk": {
+   "role": "creator",
+   "mint": "5XgpGK83mxVdcGuZxv7My99ZmuSzdJo4noLaaD4bpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "GjBTPhgNCWMwQYQr18WNRqvGMtQhVfXPJPhRyB8gHd7G": {
+   "role": "creator",
+   "mint": "2GXmB95pGD3pHV4mzNq7YsmyiEmVYWQLptbwYqgdpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "2s7oQTgrGRYVGm4G4ZHSCjh34WngSr7ABUDfBvm8zc8Q": {
+   "role": "creator",
+   "mint": "EWsfRP9yrxyt8xTSv28MV1Ldn7UPpXBLgWtZ4YWMpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "HS1aqBTDJhY8iJGTi5fDUQoAR8JY7Emv6U5W1WJQHdJN": {
+   "role": "creator",
+   "mint": "7tH44RkuVr4WHby1JgGbYyfSnzpFsRUQfYyVChVXpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "KN9wofkwqLd57VRAMyTRjv7Zu8VERihqgnNvG8kcQdQ": {
+   "role": "creator",
+   "mint": "8PzFWyLpCVEmbZmVJcaRTU5r69XKJx1rd7YGpWvnpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "iPUp3qkm39ycMGbywWFMUyvaDhiiPGXeWXaDtmHNe6C": {
+   "role": "creator",
+   "mint": "3tPqGuHeHcqD7xgAPNSCv8Wxfb8Ja2v75MQWp6W4pump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "e4HrQs6SKJAHxCMkELaDGpvaWNCqWPzTf2PR5KatJGF": {
+   "role": "creator",
+   "mint": "D11iMRogRadcfu3PSY3xbdc8RWRwq5HVXpxm8s2epump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "7GnC81QCE9NkCWfgRtAUXey72MQbPZMGDrDduwVX3iHW": {
+   "role": "creator",
+   "mint": "8J69rbLTzWWgUJziFY8jeu5tDwEPBwUz4pKBMr5rpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "CEUCeFAvNZYTuupuQ9bpRfbESQaebG25ZdS843HeMLiN": {
+   "role": "creator",
+   "mint": "DJ4EdRL6K7SjsYZBqE9kvW7KmrAhxh4Ck8TEQx3Epump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "AccjANPb36AF55J2YBKQ3d6CUnnEPcaYCL9WWx2Nns3z": {
+   "role": "creator",
+   "mint": "6MBgtK4bnmrawFnvFLyGCfdgrgN6T4Cvyqk19PNbpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "91KJrSpHFoU31stT4rbUTunPoFg8vpCaTKd7X9RVJVKc": {
+   "role": "funder",
+   "of": "AccjANPb36AF55J2YBKQ3d6CUnnEPcaYCL9WWx2Nns3z",
+   "mint": "6MBgtK4bnmrawFnvFLyGCfdgrgN6T4Cvyqk19PNbpump",
+   "symbol": null
+  },
+  "8CyBooUWYkjEKknwNykzNFBx3HRc24fYTNFQLdT8UtvU": {
+   "role": "creator",
+   "mint": "DA1qLpgD1M7TNNRPycizyQCoRLCt7GAx1YTeVrfYpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "92GxGgjSwsA5AKVaAvhTCU5Hr6B9xqDHEMY4C15nre3s": {
+   "role": "creator",
+   "mint": "GehozGoGdiiqkE3NRSqFCWUB5y3N2JoHZVTRsEcupump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "6VkzBVkEqkEkUQbwmK78bzS4jrm785ovwyPbfRLdj6jN": {
+   "role": "funder",
+   "of": "92GxGgjSwsA5AKVaAvhTCU5Hr6B9xqDHEMY4C15nre3s",
+   "mint": "GehozGoGdiiqkE3NRSqFCWUB5y3N2JoHZVTRsEcupump",
+   "symbol": null
+  },
+  "HAFzbSTn8M7ceRnozcn2kCMjrjuv4RxFQvfyr8o9kjhR": {
+   "role": "creator",
+   "mint": "79e2P2GxExotT5jtUNNs3Nyp9YzRk28WTJYXHr4ypump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "BfXW5uJXgxLB9QEoh1xkvtpBi4JDFk5d553XhbwacJDU": {
+   "role": "creator",
+   "mint": "DL6BBBQ6heTg9Zr5gFZxsCK2AZt2aVyRqUZgChqopump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "C2Q7PssVKhqqoqkrDxWhGNpRGd5pbjJGCn9FRWPnMyL6": {
+   "role": "creator",
+   "mint": "ydDccyq66xKtfqn5bsRpfFXz4WeF4fh3bgQBx1npump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "G2oK8Nx7G8ASZKqSTeBiJPUqCjMmix3k1p2j9JKUNAMg": {
+   "role": "creator",
+   "mint": "AkwneToXzViQHQekpCtNW9sBn9oEjTwqT4JYwGgSpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "8MRowiGN5SspiVEjmY8poNTC2MzysRe1C57DxFr2QrGc": {
+   "role": "funder",
+   "of": "G2oK8Nx7G8ASZKqSTeBiJPUqCjMmix3k1p2j9JKUNAMg",
+   "mint": "AkwneToXzViQHQekpCtNW9sBn9oEjTwqT4JYwGgSpump",
+   "symbol": null
+  },
+  "14K4ucV1jMqw1AYqv9DsEozsFcQnnqMwKv7MNH4mF1Km": {
+   "role": "creator",
+   "mint": "BkEvgC9nfhy9TpCJDPUGy9ANXbYMxosfmLzk35gqpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "FEx56GdVJTena1jsGrhPdiSxdJgGFuxkvfFDLM2dJBPG": {
+   "role": "creator",
+   "mint": "DNJ4zTzuLbt1wXZpkBNwbgS25RBNaqdKHdKzFsQCpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "6fr4iE5LbZh7xv7RrapSyR8vy5Kz6Hj7eJpUAqrVpDG": {
+   "role": "creator",
+   "mint": "GPKN9fXSvkLZhYS5Apgq2usUGanUcn6sjnaLzGpopump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "CumYnkRidEYDvCwSAXGL6oF27r7cyQN5ABe8tTMo9SBH": {
+   "role": "funder",
+   "of": "6fr4iE5LbZh7xv7RrapSyR8vy5Kz6Hj7eJpUAqrVpDG",
+   "mint": "GPKN9fXSvkLZhYS5Apgq2usUGanUcn6sjnaLzGpopump",
+   "symbol": null
+  },
+  "GYrPAaSNLuyrtAkwsC5pvBXekS15PCrXJcR1UAPkWxs6": {
+   "role": "creator",
+   "mint": "Gbu7JAKhTVtGyRryg8cYPiKNhonXpUqbrZuCDjfUpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "7MLYkCR2qUhQNBVj9NVG9XfbLGoB6sTZXDRD6NhBFGzq": {
+   "role": "creator",
+   "mint": "FTdkGcfFUDcXbqRQL3YeLYJa3e3Pnaz6kJH1sBsapump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "Dp4JYka5crNMhUztbWwgvvzLLoK8gLSRewdTQWHRwKiU": {
+   "role": "creator",
+   "mint": "GLBV9FAMhULQpD6iQMGBSchD9s1Hdzd79VqetVjgpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "CpgxALRAEXyxvidqSdM25akPfQUgTHAcSRonB14u2unh": {
+   "role": "creator",
+   "mint": "CfJxopGjVVPWsbaDM8izGbi3gL5U2C4tDYxeX32dpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "2J7Tz8tXqQWH36rQ5vuoPpDXFzGa6oRB72oqMSZmZVPh": {
+   "role": "creator",
+   "mint": "HVS5knBKYJ9Xy4WCYEHCrXYJ7Noz2CWLibnMM6Sipump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "FCVQSLqNc8BhZtssbSbHY38LBKSAdpV61WvtQtntAwMV": {
+   "role": "creator",
+   "mint": "7uqfEqdd9strJVYiju6kasjCj6AzjBF2S1GmWRhdpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "8J8j2SdWG6jvLGWkd5q798vQXJqFxUPa4D8MMPDp7but": {
+   "role": "creator",
+   "mint": "5gJTrQ4kxTzJkt6aeLupUvkQv6dcXuGJJo6yTaeFpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "9EPhNXY6PPtzTbhT4Vq9FvGXgs2nxdd341vmeUT9kfyh": {
+   "role": "creator",
+   "mint": "8AinLThG8AHdcqQ5FhDTR7TZgxJhucBvTTxEQT6ppump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "DmC2urVuKmGBs3inxYeYYNcTBmoNTh7E4qW2cB3nBWSL": {
+   "role": "funder",
+   "of": "9EPhNXY6PPtzTbhT4Vq9FvGXgs2nxdd341vmeUT9kfyh",
+   "mint": "8AinLThG8AHdcqQ5FhDTR7TZgxJhucBvTTxEQT6ppump",
+   "symbol": null
+  },
+  "Csv3mdxNmBRcGq5WUXVSGn6jboPw42p6aJxANNbV126c": {
+   "role": "creator",
+   "mint": "57cbRfhua3CLR3RFuKGGhWgzHbbprXqjGV555URPpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "97cnN9qc4Qfy7xuZApMLCKWFD7oyrjx2j3G45c7jJmU2": {
+   "role": "creator",
+   "mint": "BYsRMRKpDf2QYuR8ugeiCh8SggwDh1QUhPmuUHDxpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "6hVetzws9czvAB3a1DZqcxNUFDmQgBYPAHcsKaEQ9kax": {
+   "role": "creator",
+   "mint": "5a7Hks6Rp7PavnpXFyWRuGWSK2nsQcD4aGs7rWPJpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "HZgNWM2xJc8h5CJG993CfW28EXNEbv2PGRBFDKJfA8vT": {
+   "role": "creator",
+   "mint": "CxoaKHTGYAUkHwzK5dazVYuG3vvEXExrGznMwX1ipump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "C8ZbBEViap9UPsEcC8K8Q67YGh1UU1AwRj8G1327kPtV": {
+   "role": "creator",
+   "mint": "CcYCAx8NzB45yGJT29pxHW1JJ8EHfDLFifkUd7Vxpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "2fFPRR2bHxG6bkZ2ACA6PNSXgUJ695EuG7D77SDCPsb7": {
+   "role": "funder",
+   "of": "C8ZbBEViap9UPsEcC8K8Q67YGh1UU1AwRj8G1327kPtV",
+   "mint": "CcYCAx8NzB45yGJT29pxHW1JJ8EHfDLFifkUd7Vxpump",
+   "symbol": null
+  },
+  "JDijxPwfUTD4E9dYcEGuuiP6SPCKozhofW8BzrRqBS2S": {
+   "role": "creator",
+   "mint": "HG8qtpKpSQ8uPrCBDbWohnT9sh8s5S7oBYzvBwVFpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "Ba6P3e38JZh8sTB1MD17RVefp8acMHbgjE8UhxPvB2sF": {
+   "role": "creator",
+   "mint": "2qT8JVotQ2C1gKbqpuqNatkpSBWxiKHbXkCyTqH9pump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "E2n4BdxUjokixgusiFeFpjMJboY6GRHB8e4WGu2qb8Pp": {
+   "role": "creator",
+   "mint": "58Ghft9TvGNuBiDzy9cFD2Px9rz5cDVZ1XoMFk1xpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "3ckMVvK2x9Qe6o8TfaJnLDeyewNiataV5X49geUe55ZU": {
+   "role": "creator",
+   "mint": "Bf8YoLZNY42yc3MAgCrvFwSuM1RH8EwefgvRAqLppump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "3v55F4sN6dJ3yeh8vwKUz41aJkzxN4j6jmBVjyDZAG7J": {
+   "role": "funder",
+   "of": "3ckMVvK2x9Qe6o8TfaJnLDeyewNiataV5X49geUe55ZU",
+   "mint": "Bf8YoLZNY42yc3MAgCrvFwSuM1RH8EwefgvRAqLppump",
+   "symbol": null
+  },
+  "2XAyQ5LXBk4XVUU8z8j3GpYddbZnhiSK1Q1Mb7RCubi7": {
+   "role": "creator",
+   "mint": "67ezHLk8PUkjJCXjmmgPbx85VowA52ghfRXa9A8Tpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "FfCPWfQg3zJog2Ufgzd2DTsbBZ8tatfdYSLF67t2G17x": {
+   "role": "creator",
+   "mint": "HmV9Y1hr8KrKzJtW44QbgTVSW5XH4cv7gp1VNBzTpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "EY3RdbWVCMcArjZZ1JpNb8jbuDxpjbWDgTaLZaSg1mDm": {
+   "role": "creator",
+   "mint": "5WP4ChKfNg2MpajUz3uAiRdiavf5Ptd6ZeLh1qAVpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "HBF1z2R7Ydh3AHSKtCpf9A9LvpUkVtCnEKs99ydXKBgP": {
+   "role": "creator",
+   "mint": "412zDygnwP9DzitnQVgRKUFFTDmrYScFch6P2k39pump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "EHebfke4PSmV8QgzriDUxUFhjo85S6YCBuxQiEfHygpb": {
+   "role": "creator",
+   "mint": "4c1HzBShCHc1EckQTVXZZ5feDCgkDweaw3t3JQQqpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "8RFgraTLZ8zrXnTvqn5ZnYEgK1YaKzenbptg4Kvcnzuz": {
+   "role": "funder",
+   "of": "EHebfke4PSmV8QgzriDUxUFhjo85S6YCBuxQiEfHygpb",
+   "mint": "4c1HzBShCHc1EckQTVXZZ5feDCgkDweaw3t3JQQqpump",
+   "symbol": null
+  },
+  "2K4GUrBJ1JpFHeAu6boTpuNCuZwHTJCieSd2aKNLfvim": {
+   "role": "creator",
+   "mint": "9jCJEc8JYAQHrWc1NVnKW21vY96eHoY9ZJmbzCsupump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "3m6KKyigpyXdPmhzsGBxYod27LupmVmdCExvYynTKam7": {
+   "role": "creator",
+   "mint": "4D9jZY6nkXnm3ofmWWJVcJrvtXDMfE5Zwy8rZMy5pump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "5y7xc7tAwmocur6TNJjUhFSbUobWynemLU4Zzfwv5yT2": {
+   "role": "funder",
+   "of": "3m6KKyigpyXdPmhzsGBxYod27LupmVmdCExvYynTKam7",
+   "mint": "4D9jZY6nkXnm3ofmWWJVcJrvtXDMfE5Zwy8rZMy5pump",
+   "symbol": null
+  },
+  "devJHDj1kuTurER6GnjxL69VSTmutjqpwJ7t4AptRft": {
+   "role": "creator",
+   "mint": "G7ydggVFm4RVTTsd3E8MWh7angBs78MTmZN3gVZPpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "38LsmSwFih7DYD2yJgf2ySScLEVviu5dbJQRyRcHKN9d": {
+   "role": "creator",
+   "mint": "2tFxS2JsBUPaLbBFnpmSrt1DRTvfAGmsBec5SFfppump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "ESyo4XWtwcmbzuQ47V4rNpK6agYEcv2R9swHhUdtqcTB": {
+   "role": "creator",
+   "mint": "EiqNgtwFzHqTEa3UV57s2x4svjJF59URgBqnG3sCpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "CfkigDD8ig77boQNw9pqXMYaBu14XekugqzgeupGoJU6": {
+   "role": "creator",
+   "mint": "CAjtTHvC878f8cZ4zEwdvgjkjFM7rbYN8Mb1go1cpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "8qNzt6DxDtZYj8jhrm8NP7sNsMz1QzudymKxS5GPCX4Q": {
+   "role": "creator",
+   "mint": "XGbMLzy8r7iJN96huatiyv3VtJ3o1VYjpVzSz7Zpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "7L3pwHJLSep5n2MmfKty4aWjBjqivpGVoRY2HNXMGnaw": {
+   "role": "creator",
+   "mint": "CJUrENDAuSm4FxxziUgftnUJqqXjm4VL1zhJgwXupump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "6RVsr92x4QRRdrUPSRnKkvfvQFUwnvCW5kRVH6fErYwN": {
+   "role": "creator",
+   "mint": "2ssMotVbTUfRJev2UnibHzHsoeszPzgwbfsTZPSHpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "EhJ5156M6ZNhvPhHe6RA8ZZ9GTEdM6Rhyh4EB1VZL1D4": {
+   "role": "creator",
+   "mint": "73edX6xoGY4v5y2hzuKdrUbJXLntqgmo74au1Ki1pump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "3drAruLV1WXFoB5nzdWaf4e7x6Bkqtz35daKQ9nnCz2X": {
+   "role": "creator",
+   "mint": "H3VTG1ed8JH8K6q7A1Zk6NRJgksWfBs3q7peYUoxpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "9qosuq2u8E4tirvYWtgyRbWbcbUMRCGUuM6SYkw51cy1": {
+   "role": "creator",
+   "mint": "Br1JxELQYP34YdRW4gbEPLasHEtyz8eCmT2FvmnYpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "Ce8xX6ixypbvDauod3mTGwxowbDpqurpha3rqANpVaTM": {
+   "role": "creator",
+   "mint": "Dw5pFVAknixjKbs4RhpCVpqw77fwwauaZNTDUSWpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "96hq1rUo5qQk26NAP7wK6VtcnZXPKbkHpdVsdGwe3Cda": {
+   "role": "creator",
+   "mint": "oqU4DdYCbdSf9j74vnEgvCn1YzNfYQEPWaC6pu6pump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "CRchcPJtoUDJNor4nSBRDGEkWVnMyCHecQkoa8GFwcpX": {
+   "role": "creator",
+   "mint": "3G8zFxHAnuWXiiC9MobE9EUUqV6m6MjL51YnN6tGpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "2VMne7mcVN9sXdpZHQaqDK4FQfp2cXv2if4ocDkwxsRp": {
+   "role": "creator",
+   "mint": "CujZ5W6GWYb5XYe3hsTJ6kjiaw5MdZjbKQEuGA6jpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "31Jo5XqmcEPUhn8qiDfryM3gKPzAffiPpsQFWniFHnyi": {
+   "role": "creator",
+   "mint": "2dJniDEAGCG7zWKseCkyrML3W23WLjDf1CGxpNv3pump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "36oWXi9wLHjStDfBSmEBNUg4uWriz6Xj2iNSQiNWyHRo": {
+   "role": "creator",
+   "mint": "5pYB12kEhfhSFXJjZ7JtyqDpt6uUqhsF6iu6Ee9spump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "9ENSWnedBEAvVB7jJKZrLRZ9vuVuJdBE7uJt2oAsG1jr": {
+   "role": "creator",
+   "mint": "9cRCn9rGT8V2imeM2BaKs13yhMEais3ruM3rPvTGpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "95h2BTFzXR24WN6JG7nypvm6KUUJxBTzCFbUDbuKdCZf": {
+   "role": "creator",
+   "mint": "FGnzUzwqULDuZk3WX4CGdKeeZiSwp9kHQKL5HGeFpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "4A4xF6cJrhySBHAtFXzLBjYmYwzazjZhPcEHJMyvTtQx": {
+   "role": "creator",
+   "mint": "gsoZaYPVioFi9GRaehCnvNqUSNWYNZNVKT9oyoJpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "Dkyrfp1DwzLEFDavx1hGpWuWLRK9Fcoxtw9sKcNUW5pk": {
+   "role": "creator",
+   "mint": "7rMnp9EJd61SvNn8LGc7SAJeQxM36oeECKmP2a7opump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "EgJoaEBSZA3wjgpPq8am9YjkxJPLa2LpXwxaQyUzB2XY": {
+   "role": "creator",
+   "mint": "GeSfrQiscfsEv4Hx2TKaB9Nfid12qND1YYRYS1vSpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "GFkM7KiFUXj3LPUm5xpik5KjZGiwg2SPTB6p8kpWyNUG": {
+   "role": "creator",
+   "mint": "AVBN6kXdaw27ySuvMevKYzNTL8d39b7sGQFDCmsvpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "6RKsroTt2NgJvyUyhUcKqANrpHwDw6eE52X9TMBsQ7WC": {
+   "role": "creator",
+   "mint": "98kfF7rmsg1QDUEoCqNE7g7M1FdrTt92TEp2CLzypump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "BS3FxZoEnDjt76iR3WhEkQZhLqLARVCDFu4dc4Z9dE3B": {
+   "role": "creator",
+   "mint": "GTBxUiw6wJdmmkCGZgRHLyYxqu1vG4KtRpeox6yDpump",
+   "symbol": null,
+   "seen_coins": 0
+  },
+  "DaK84rV4rVyatDrWJG9itDTBQeXq6exDvsLYCb5YkLvx": {
+   "role": "creator",
+   "mint": "7VertkgF9KLhxxJXHX6uaWuoYZTP9LdGj2bWmVXVpump",
+   "symbol": null,
+   "seen_coins": 1
+  },
+  "5uGbn3xfFEgmy3qhLmXPUGeBQee8hwTuAnHCktTfFRXC": {
+   "role": "creator",
+   "mint": "6nQCcuXypcAjncXK7gzvJcdwvqitgJRdG3k1no4Jpump",
+   "symbol": "CHUCHU",
+   "seen_coins": 0
+  },
+  "951e3tf9bNCuY2nrN54fq3BPEZC2ejc8DWQ1iwqFDP6W": {
+   "role": "creator",
+   "mint": "GHWEB3FsfqDbNBt9QxVU7kXkUh1cX7kFk5NVDkgApump",
+   "symbol": "SCINU",
+   "seen_coins": 0
+  },
+  "4QGjrEmADSUaNgusuERgQCeRFTTc5SWW5ssZfb5e9sZi": {
+   "role": "creator",
+   "mint": "8UQdy5sHMVWUWSHeA5B3ZuuAVNumjSLPXdf19MXcpump",
+   "symbol": "COGE",
+   "seen_coins": 0
+  },
+  "DdeRNPJqBWJpzjgzroJ5zGTFips7uVr1Lk25RT2Cn1iQ": {
+   "role": "creator",
+   "mint": "8NAtYWBvPEJvSEqHxjfB8tb2gkBZ2NUketXkJktKpump",
+   "symbol": "FRENS",
+   "seen_coins": 0
+  },
+  "2edvicT7mHrGbjeQh6Vjpoub5bn6MTqRz37CtP6VqzTT": {
+   "role": "creator",
+   "mint": "28vWTtEwxoWp5MpHutAMSK5DeVf8xXk8jEEtbrtppump",
+   "symbol": "MOONX",
+   "seen_coins": 0
+  },
+  "CDUCN52Dg3AcJFBSqRLqGkzScxUccpAyvrts5tr86B1m": {
+   "role": "funder",
+   "of": "951e3tf9bNCuY2nrN54fq3BPEZC2ejc8DWQ1iwqFDP6W",
+   "mint": "GHWEB3FsfqDbNBt9QxVU7kXkUh1cX7kFk5NVDkgApump",
+   "symbol": "SCINU"
+  }
+ },
+ "dropped": [
+  {
+   "wallet": "4MyckGfCHqDUvGQDSFqsK21Z1ar9cLp165bg9kLHTmFj",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "D9gQ6RhKEpnobPBUdWY5bPQt2p3zGk3iVz6ChpUi2ArA",
+   "why": "tạo nhiều coin rác: 7 coin, 7 chết ngay",
+   "mint": "FfptCUbN78XmFB9A51Q9v4KGXJHiSkHV36dUfjVmpump",
+   "symbol": null
+  },
+  {
+   "wallet": "8BcYmiE9uThUTMy6YTN9yyqYGmaVKhSCXG42ZapKKf53",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "3VGH7LDfPYK2FiZBCzQ3pm1D1m8o3RiKYq5e3sZvveiz",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "CSEncqtqbmNRjve42sNnbs5cCSmrjUNsAEwc17XY2RCs",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "4rxrufuETHeAyRBP24fKrf8gXWRb1nPX8X77rJEnJVC8",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "Axzi3HFKBf65es4bb6r4S1K8M6CUGDXuiUs8MwG4hCB",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "5DqTJqe86e4D1q1mVdsyRaRmZEbewWhC1wrrLtH5sUtt",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "H6jnPApmVTKntbryi2MuDsTVn64mzAwd932pv4tqND2v",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "D4zSQWoznUoxW9WRoDRJfrAEviqmFX5eYwu9fZc28tPz",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "6LY1JzAFVZsP2a2xKrtU6znQMQ5h4i7tocWdgrkZzkzF",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "Fd3YVzNE1XruaqbYDn86GpSYU6JysbHm8n5m4sGQbYYG",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "G2YxRa6wt1qePMwfJzdXZG62ej4qaTC7YURzuh2Lwd3t",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "4HrEgDZHMKVwMVYXo2mz1d5vFQKuoZ4ZxaBTiW29GGb7",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "FBDeHvYtwowuqd79g4HeQBjxRe4xx6i33LXXCa1i3Vq7",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "DzvqzFTzGXMJQsrNrCn4zutrtT4rptPqUzhgQ9o5gMoB",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "FTqhej87YndBFRqwfyWTihTXwVBupuPsujM6Puha4YBR",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "AtfmPMggV9JAFuQnPrP26NMUVMCXHvYNDjfxMuosiATB",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "6Kkojzd2WiC57nhUAdMzzWEyZrNJPC6tvQueh652M6fm",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "95tizLAxBnws8Cf2jQ8Z7DZ5GoWSYQ3vbzp8LZndN2fS",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "B32QbbdDAyhvUQzjcaM5j6ZVKwjCxAwGH5Xgvb9SJqnC",
+   "why": "tạo nhiều coin rác: 3 coin, 3 chết ngay",
+   "mint": "EG6zP6zWJjcNz563nAjcmNQYhkwbqVbDFpRsWx11pump",
+   "symbol": null
+  },
+  {
+   "wallet": "HLpcJrV7YV2wjCu2SaYEkVNfJ1qG34YSFfvQoxiuA6P4",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "2snHHreXbpJ7UwZxPe37gnUNf7Wx7wv6UKDSR2JckKuS",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "EYjGUZamSQ9vJBxZ4yj7pCK2XaZ99MAEQx9xRMrzyMx1",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "BmFdpraQhkiDQE6SnfG5omcA1VwzqfXrwtNYBwWTymy6",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "EeBRPSvP5qBuhBjPksQkKECxdsNXPtHfG5YXn2KiKmwz",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "AYEHKbGooTCishm755ArC88YZPJ29Rfh3b4q2hpyJPAQ",
+   "why": "tạo nhiều coin rác: 7 coin, 5 chết ngay",
+   "mint": "8TLxeYnnWpMFiC9npbh7XzyHpLtTYmw6DCuHBJjppump",
+   "symbol": null
+  },
+  {
+   "wallet": "AufH68UFBGSVVRL9D7u5W6NySCrukL4fWfSRTxDcJC6u",
+   "why": "tạo nhiều coin rác: 24 coin, 23 chết ngay",
+   "mint": "Dmkj4dB3Ngva9gWKkDgj8UMF39EC7ArpGf2rxLxDpump",
+   "symbol": null
+  },
+  {
+   "wallet": "5F1seMKUqSNhv45f6FhB2cFmgJbk8U1avJw7M6TexUq1",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "8DfHuYFv7VQ6wgcGtVDN2vtFn5ezF52hHNtPWYcqm8hU",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  },
+  {
+   "wallet": "iGdFcQoyR2MwbXMHQskhmNsqddZ6rinsipHc4TNSdwu",
+   "why": "sàn / ví trung chuyển (> 3000 giao dịch)"
+  }
+ ]
+}

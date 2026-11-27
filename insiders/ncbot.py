@@ -89,6 +89,8 @@ CONFIGS = {                                                    # exit plans; A, 
             "label": "như XS, chỉ khi MC lúc tín hiệu $6-10K (vùng của F) · thoát như F"},
     "M": {"scale": True, "sl": 0.35, "first": 2.0, "part1": 0.5, "second": 1e12, "part2": 0.0, "trail": 0.40, "entry": "m",
           "label": "X riêng của coin + MC $5-7K (không vào khi cao hơn) · cắt -35% · x2 bán 50% · còn lại trailing -40% từ đỉnh"},
+    "W": {"scale": True, "sl": 0.35, "first": 2.0, "part1": 0.5, "second": 5.0, "part2": 0.25, "trail": 0.40, "entry": "w",
+          "label": "dev watch: coin do ví dev đã theo dõi tạo (hoặc ví mới do ví đó cấp tiền) · thoát như E"},
     "A": {"tp": 1.5, "sl": 0.30, "hold": 900, "label": "(cũ) chốt +50% · cắt -30% · 15 phút"},
     "C": {"arm": 1.3, "trail": 0.25, "sl": 0.35, "hold": 3600, "label": "(cũ) trailing từ +30% bám đỉnh -25% · 60 phút"},
     "D": {"tp": 3.0, "sl": 0.50, "hold": 3600, "label": "(cũ) chốt x3 · cắt -50% · 60 phút"},
@@ -503,6 +505,20 @@ class PaperBot:
                                                 "sold": 0.0, "got_sol": 0.0, "stage": 0, "mode": "curve"})
         return True
 
+    def open_w(self, db, c, now: float, note: str) -> None:
+        """Plan W (dev watch hit): one paper entry F_LATENCY_S later at the curve price; exits as E (no live bot)."""
+        if c.migrated or any(p["cfg"] == "W" for p in self.pos.get(c.mint) or []):
+            return
+        px = self.sol_usd()
+        size, due = (round(PAPER_USD / px, 6) if px else SIZE_SOL), now + F_LATENCY_S
+        mc = f"MC ${c.row['mc_sol'] * px / 1000:.1f}K · " if px and c.row.get("mc_sol") else ""
+        cur = db.execute("INSERT INTO nc_paper (mint, symbol, cfg, signal_t, due_t, score, minute, size_sol, status, sold, got_sol, "
+                         "stage, mode, note) VALUES (?,?,'W',?,?,0,?,?,'pending',0,0,0,'curve',?)",
+                         (c.mint, c.row.get("symbol"), now, due, round((now - c.t0) / 60, 2), size, mc + note))
+        self.pos.setdefault(c.mint, []).append({"id": cur.lastrowid, "mint": c.mint, "symbol": c.row.get("symbol"), "cfg": "W",
+                                                "due_t": due, "status": "pending", "signal_t": now, "size_sol": size, "peak": 1.0,
+                                                "sold": 0.0, "got_sol": 0.0, "stage": 0, "mode": "curve"})
+
     def open_xs(self, db, c, plans, now: float, note: str, buys: list) -> None:
         """Plans X / S (and XS / XSF on the same signal): the rules passed; ONE funding check of the top buyers runs
         before the entry (status 'wait'), shared by the positions of this signal."""
@@ -761,7 +777,7 @@ def report(store, since: float = 0, engine=None) -> dict:
            "signals": len({r["mint"] for r in rows}), "since": since}
     for name, cfg in CONFIGS.items():
         rs = [r for r in rows if r["cfg"] == name]
-        if not rs and name not in OPEN_PLANS + ("F", "M") + FUND_PLANS:
+        if not rs and name not in OPEN_PLANS + ("F", "M", "W") + FUND_PLANS:
             continue
         done = [r for r in rs if r["status"] == "closed" and r["ratio"] is not None]
         nets = [r["ratio"] - 1 for r in done]
