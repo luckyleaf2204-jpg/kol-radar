@@ -262,7 +262,10 @@ class FundCheck:
         out = None
         p = {"limit": 12, **({"before": before} if before else {})}
         for s in (self._call("getSignaturesForAddress", [wallet, p]) or [])[:4]:
-            tx = self._call("getTransaction", [s["signature"], {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 0}]) or {}
+            try:
+                tx = self._call("getTransaction", [s["signature"], {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 0}]) or {}
+            except RuntimeError:                                 # e.g. a newer transaction version the RPC will not return
+                continue
             ins = list((tx.get("transaction") or {}).get("message", {}).get("instructions") or [])
             for inner in (tx.get("meta") or {}).get("innerInstructions") or []:
                 ins += inner.get("instructions") or []

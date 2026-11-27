@@ -1684,7 +1684,10 @@ class Tracker:
         except _NoBudget:
             return None
         except Exception as e:
-            self._err(m, e)
+            try:
+                self._err(m, e)
+            except sqlite3.Error as e2:                          # e.g. "database is locked" at start-up: the worker lives on
+                self.stat["last_error"] = f"{type(e2).__name__}: {str(e2)[:120]}"
 
     def _err(self, m: dict | None, e: Exception) -> None:
         from insiders.vip import redact

@@ -108,3 +108,16 @@ def test_metrics_report_both_halves():
     rows = [{"ratio": 1.5 if i < 10 else 0.8, "signal_t": i, "exit_t": i + 1, "peak": 1.6, "trough": 0.7} for i in range(20)]
     h = F.metrics(rows)["halves"]
     assert h[0] > 0 > h[1]
+
+
+def test_funder_lookup_skips_a_transaction_the_rpc_will_not_return():
+    from insiders.ncbot import FundCheck
+
+    def rpc(method, params):
+        if method == "getSignaturesForAddress":
+            return [{"signature": "v1tx"}, {"signature": "ok"}]
+        if params[0] == "v1tx":
+            raise RuntimeError("{'code': -32015, 'message': 'Transaction version (1) is not supported'}")
+        return {"transaction": {"message": {"instructions": [{"program": "system", "parsed": {
+            "type": "transfer", "info": {"source": NEWDEV, "destination": DEV}}}]}}, "meta": {}}
+    assert FundCheck(rpc).funder(DEV, None) == NEWDEV
