@@ -735,6 +735,10 @@ def open_newcoins(sdir: Path, on: bool):
     threading.Thread(target=eng.bot.run_prices, args=(stop,), daemon=True, name="paper-prices").start()   # paper only
     eng.bot.xcheck.x = _dd_xclient(sdir)                       # plan DD: X account age (only with the owner's X token + budget)
     threading.Thread(target=eng.bot.xcheck.run, args=(stop,), daemon=True, name="paper-xcheck").start()
+    from insiders.watch import Rpc
+    key = os.environ.get("HELIUS_API_KEY")                     # plans X / S: funders of the top buyers (key stays here)
+    eng.bot.fund.rpc = Rpc(url=f"https://mainnet.helius-rpc.com/?api-key={key}", gap_s=0.05) if key else Rpc(gap_s=0.3)
+    threading.Thread(target=eng.bot.fund.run, args=(stop,), daemon=True, name="paper-fundcheck").start()
     eng.live = start_livebot(sdir, eng, stop)
     threading.Thread(target=stream.run_forever, args=(stop,), daemon=True, name="nc-stream").start()
     print(f"[insiders] New Coins LIVE: stream {stream.stat['provider']} websocket", flush=True)

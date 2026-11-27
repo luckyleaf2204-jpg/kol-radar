@@ -259,6 +259,10 @@ MIGRATIONS = [
     """
     ALTER TABLE nc_paper ADD COLUMN note TEXT;
     """,
+    # v12 (2026-11-27): plans X / S: the lowest multiple a position saw (MAE). New column only.
+    """
+    ALTER TABLE nc_paper ADD COLUMN trough REAL;
+    """,
 ]
 
 

@@ -202,7 +202,7 @@ class SmartBook:
 class Coin:
     __slots__ = ("mint", "creator", "t0", "seen", "buyers", "smart", "keys", "first_buy", "signals", "dev_tokens", "dev_sold",
                  "create_slot", "slot_buyers", "early_buyers", "row", "dirty", "tx_buyers", "snipe5", "maxp", "minp", "last_t",
-                 "migrated", "obs", "hold", "vs", "scored", "fchk")
+                 "migrated", "obs", "hold", "vs", "scored", "fchk", "tr", "pb", "xs_done", "xs_n")
 
     def __init__(self, row: dict):
         self.mint, self.creator, self.t0, self.row = row["mint"], row["creator"], row["t_create"], row
@@ -218,6 +218,9 @@ class Coin:
         self.vs = None                                          # (virtual SOL, virtual tokens) after the last trade
         self.scored: set = set()                                # score checkpoints done
         self.fchk = False                                       # paper plan F: its one look at 45 s is done
+        self.tr: list = []                                      # plans X / S: the trades of the first minutes (insiders.flow)
+        from insiders.flow import Pullback
+        self.pb, self.xs_done, self.xs_n = Pullback(), set(), 0
 
 
 class Engine:
@@ -345,6 +348,9 @@ class Engine:
                 self._observe(db, c.mint, c.t0, now, c.obs, self._price_state(c), self._feat(c))
                 if c.row["platform"] == "pump.fun" and len(c.scored) < len(ncbot.CHECKS):
                     ncbot.evaluate(self, db, c, now)            # the "Điểm chú ý" checkpoints (+ paper entries)
+                if c.row["platform"] == "pump.fun" and len(c.tr) != c.xs_n and len(c.xs_done) < len(ncbot.XS_PLANS):
+                    c.xs_n = len(c.tr)                          # plans X / S: judged on each new trade
+                    ncbot.xs_eval(self, db, c)
                 if c.row["platform"] == "pump.fun" and not c.fchk and now >= c.t0 + ncbot.F_AGE_S:
                     c.fchk = True                               # plan F: one look; a coin recovered late is skipped
                     if now - c.t0 <= ncbot.F_AGE_S + 15:
@@ -436,6 +442,9 @@ class Engine:
         r["trades"] += 1
         if price and r["platform"] == "pump.fun":
             r["price"], r["mc_sol"] = price, price * P.SUPPLY
+            if t - c.t0 <= 330 and (not c.tr or t >= c.tr[-1][0]):      # plans X / S (insiders.flow.KEEP_S)
+                c.tr.append((t, e["user"], int(e["buy"]), sol, tok, price, slot, int(dev), sig))
+                c.pb.feed(t, price)
             c.maxp, c.minp, c.last_t = max(c.maxp or price, price), min(c.minp or price, price), t
         if e.get("rsol") is not None:
             r["liq_sol"] = e["rsol"] / 1e9

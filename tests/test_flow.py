@@ -1,0 +1,127 @@
+"""Plans X / S (insiders/flow.py) and the funding check of the top buyers. Synthetic trades, no network."""
+from insiders import flow as F
+from insiders import ncbot as B
+
+T0, SLOT = 1_000_000.0, 500
+P0 = 2.8e-8                                                            # launch price (SOL per token)
+
+
+def tr(t, w, buy, sol, price, slot=None, dev=0, sig=None):
+    return (T0 + t, w, int(buy), sol, sol / price, price, slot or SLOT + 10 + int(t), dev, sig or f"s{t}{w}")
+
+
+def flowing(n=12, step=5.0, start=4):
+    """A coin with steady new buyers every `step` s, the price rising slowly."""
+    out, p = [tr(0, "dev", 1, 1.0, P0, slot=SLOT, dev=1)], P0 * 1.3
+    for i in range(n * 3):
+        t = start + i * step / 3
+        p *= 1.01
+        out.append(tr(t, f"w{i}", 1, 0.3 + 0.01 * i, p))
+    return out
+
+
+def test_x_enters_on_steady_independent_flow_and_not_on_one_whale():
+    trs = [x for x in flowing() if x[0] - T0 <= 65]
+    f = F.features(trs, T0, SLOT, trs[-1][0])
+    assert f["independent"] >= 5 and F.x_check(f) == []
+    whale = trs + [tr(65.5, "whale", 1, 20.0, trs[-1][5] * 1.05)]
+    assert any("chiếm" in w for w in F.x_check(F.features(whale, T0, SLOT, whale[-1][0])))
+
+
+def test_x_skips_a_dev_that_sells_and_a_vertical_chart():
+    trs = [x for x in flowing() if x[0] - T0 <= 65]
+    sold = trs + [tr(65.2, "dev", 0, 0.5, trs[-1][5], dev=1)]
+    f = F.features(sold, T0, SLOT, sold[-1][0])
+    assert "dev vừa bán" in F.x_check(f)
+    pump = trs + [tr(65.4, "z", 1, 0.3, trs[-1][5] * 3)]
+    assert "giá tăng dựng đứng" in F.x_check(F.features(pump, T0, SLOT, pump[-1][0]))
+
+
+def _pullback(depth):
+    """A run to x2, a pullback of `depth`, quiet selling, then new buyers breaking the bounce high."""
+    out = [tr(0, "dev", 1, 1.0, P0, slot=SLOT, dev=1)]
+    p = P0 * 1.4
+    for i in range(30):                                                   # the run (0..90 s)
+        p *= 1.03
+        out.append(tr(3 + i * 3, f"a{i}", 1, 0.5, p))
+    peak = p
+    for i in range(10):                                                   # pullback (93..120 s): heavy, then lighter selling
+        out.append(tr(93 + i * 3, f"a{i}", 0, 0.6 - 0.05 * i, peak * (1 - depth * (i + 1) / 10)))
+    low = peak * (1 - depth)
+    for i in range(6):                                                    # buyers return (124..139 s)
+        out.append(tr(124 + i * 3, f"n{i}", 1, 0.4, low * (1.02 + 0.015 * i)))
+    return out, peak
+
+
+def test_s_enters_on_the_first_pullback_and_waits_when_it_is_too_deep():
+    trs, peak = _pullback(0.18)
+    pb = F.Pullback()
+    for x in trs:
+        pb.feed(x[0], x[5])
+    f = F.features(trs, T0, SLOT, trs[-1][0])
+    assert F.s_check(f, pb, trs) == [], F.s_check(f, pb, trs)
+    deep, _ = _pullback(0.40)
+    pb2 = F.Pullback()
+    for x in deep:
+        pb2.feed(x[0], x[5])
+    assert "quá 25%" in F.s_check(F.features(deep, T0, SLOT, deep[-1][0]), pb2, deep)[0]
+
+
+def test_metrics_profit_factor_expectancy_drawdown():
+    rows = [{"ratio": r, "peak": r + 0.2, "trough": min(r, 0.9), "exit_t": i} for i, r in enumerate((1.5, 0.8, 0.8, 1.2, 0.2))]
+    m = F.metrics(rows)
+    assert m["n"] == 5 and m["win"] == 0.4 and abs(m["profit_factor"] - 0.7 / 1.2) < 1e-3
+    assert abs(m["expectancy"] - (-0.1)) < 1e-9 and abs(m["max_dd"] - (-1.0)) < 1e-9
+    assert m["rug"] == 0.2
+
+
+class FakeRpc:
+    def __init__(self, funders, busy=()):
+        self.funders, self.busy = funders, set(busy)
+
+    def __call__(self, method, params):
+        w = params[0]
+        if method == "getSignaturesForAddress":
+            n = 1000 if w in self.busy else 1
+            return [{"signature": f"tx-{w}"}] * n
+        src = self.funders.get(w.replace("tx-", ""))
+        return {"transaction": {"message": {"instructions": [{"program": "system", "parsed": {
+            "type": "transfer", "info": {"source": src, "destination": w.replace("tx-", "")}}}] if src else []}}, "meta": {}}
+
+
+def test_fundcheck_skips_buyers_split_from_one_funder_but_not_an_exchange():
+    fc = B.FundCheck(FakeRpc({"a": "F1", "b": "F1", "c": "F2"}))
+    assert not fc.check([("a", "s1"), ("b", "s2"), ("c", "s3")])["ok"]
+    fc2 = B.FundCheck(FakeRpc({"a": "CEX", "b": "CEX"}, busy={"CEX"}))
+    assert fc2.check([("a", "s1"), ("b", "s2")])["ok"]
+    assert B.FundCheck().check([("a", "s")])["ok"]                        # no RPC: the rules alone decide
+
+
+def test_engine_opens_x_waits_for_the_funding_check_then_fills(tmp_path):
+    from test_ncbot import addr
+    from test_newcoins import create, drain, eng, logs, trade
+    from test_newcoins import T0 as E0
+    now = [E0 + 2]
+    st, e = eng(tmp_path)
+    e.now = lambda: now[0]
+    e.sol_usd = 250.0
+    e.put("c", 100, logs(create()), E0 + 1)
+    vs, k = 30_000_000_000, 30_000_000_000 * 1_073_000_000_000_000
+    for i in range(34):                                                  # a new buyer every 2 s, 4 .. 70 s
+        vs += 300_000_000
+        e.put(f"b{i}", 101 + i, logs(trade(addr(i), 0.3, 1, ts=E0 + 4 + 2 * i, vsol=vs, vtok=k // vs)), E0 + 5 + 2 * i)
+    now[0] = E0 + 71
+    e.step(drain(e))
+    x = st.q("SELECT * FROM nc_paper WHERE cfg='X'")
+    assert len(x) == 1 and x[0]["status"] == "wait" and "ví độc lập" in x[0]["note"]
+    e.bot.fund.res[x[0]["id"]] = {"ok": True, "why": "3 ví mua lớn: nguồn vốn khác nhau"}
+    e.step([])
+    x = st.q("SELECT * FROM nc_paper WHERE cfg='X'")[0]
+    assert x["status"] == "pending" and "nguồn vốn khác nhau" in x["note"]
+    vs += 300_000_000
+    e.put("late", 300, logs(trade(addr(99), 0.3, 1, ts=E0 + 80, vsol=vs, vtok=k // vs)), E0 + 80)
+    now[0] = E0 + 80
+    e.step(drain(e))
+    assert st.q("SELECT status FROM nc_paper WHERE cfg='X'")[0]["status"] == "open"
+    rep = B.report(st)
+    assert "X" in rep["configs"] and "S" in rep["configs"]

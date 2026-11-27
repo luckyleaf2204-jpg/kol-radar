@@ -30,7 +30,12 @@ First check on 141 signals (tools/check_dd.py): snipers holding + MC > 10K = 0 w
 Plan F (paper, 2026-11-27): NOT tied to SCORE. Every pump.fun coin still trading at F_AGE_S (45 s) whose MC is
 F_MC_LO..F_MC_HI USD ($6-10K) is bought F_LATENCY_S later; stop -20 %, from +20 % a 20 % trailing stop, at most 15 min.
 The only cell that was positive in the replay of ~12 000 coins against a random-entry baseline (+1.5 % without the
-top 3 at 3 s latency; the baseline lost 6-10 %): kept on paper to confirm or kill it, never followed by the real bot."""
+top 3 at 3 s latency; the baseline lost 6-10 %): kept on paper to confirm or kill it, never followed by the real bot.
+
+Plans X (Early Flow) and S (First Pullback), the owner's test plan of 2026-11-27: rules in insiders/flow.py (one set of
+measures for both; the replay tools/replay_xs.py uses the same functions). When the rules pass, the top buyers' last SOL
+funder is looked up (FundCheck, side thread, at most XS_FUND_WAIT_S): 2 of them funded by the same wallet = skipped.
+Exits as F. Paper only, never followed by the real bot."""
 from __future__ import annotations
 
 import json
@@ -42,6 +47,7 @@ import time
 import urllib.request
 
 from insiders import pumplog as P
+from insiders.flow import metrics as FL_metrics
 
 CHECKS = (60, 180, 300, 600)                                   # seconds after creation
 SCORE_MIN = int(os.environ.get("NC_SCORE_MIN") or 65)
@@ -65,6 +71,10 @@ CONFIGS = {                                                    # exit plans; A, 
            "label": "như E, nhưng chỉ vào coin dev có X riêng; sniper còn ôm hàng mà MC > $10K thì chờ chúng xả rồi mới vào"},
     "F": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "f",
           "label": "mọi coin 45 giây tuổi có MC $6-10K (không cần điểm): cắt -20% · từ +20% trailing -20% · tối đa 15 phút"},
+    "X": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "xs",
+          "label": "Early Flow: 60-120 giây, net flow dương 2 cửa sổ 15s, ≥5 ví độc lập, người mua mới tăng · thoát như F"},
+    "S": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "xs",
+          "label": "First Pullback: phút 2-5, nhịp tăng đầu rồi điều chỉnh 10-25%, lực mua quay lại, vượt đỉnh nhịp hồi · thoát như F"},
     "A": {"tp": 1.5, "sl": 0.30, "hold": 900, "label": "(cũ) chốt +50% · cắt -30% · 15 phút"},
     "C": {"arm": 1.3, "trail": 0.25, "sl": 0.35, "hold": 3600, "label": "(cũ) trailing từ +30% bám đỉnh -25% · 60 phút"},
     "D": {"tp": 3.0, "sl": 0.50, "hold": 3600, "label": "(cũ) chốt x3 · cắt -50% · 60 phút"},
@@ -77,6 +87,8 @@ DD_X_MIN_DAYS, DD_X_MIN_TWEETS = 30, 20
 F_AGE_S, F_ALIVE_S = 45, 60                                     # F: age of the check; a trade in the last 60 s = still alive
 F_MC_LO, F_MC_HI = 6_000.0, 10_000.0
 F_LATENCY_S = float(os.environ.get("NC_F_LATENCY_S") or 3)
+XS_PLANS = ("X", "S")
+XS_FUND_WAIT_S = 20                                             # longest wait for the funding check of the top buyers
 
 
 def x_link(url: str | None) -> tuple[str, str | None]:
@@ -201,6 +213,126 @@ class XCheck:
 
 
 # ---------------------------------------------------------------------------------------------------------- score
+class FundCheck:
+    """Side thread: the last SOL funder of the few top buyers of a coin (plans X / S). Two of them funded by the same
+    wallet (that is not a busy hub / exchange) = one buyer split in several wallets. res[pos_id] = {ok, why}."""
+
+    BUSY_SIGS = 1000                                            # a funder with this many transactions = hub / exchange
+
+    def __init__(self, rpc=None):
+        self.rpc = rpc
+        self.q: queue.Queue = queue.Queue(maxsize=500)
+        self.res: dict[int, dict] = {}
+        self.cache: dict[str, str | None] = {}
+        self.busy: dict[str, bool] = {}
+        self.stat = {"checked": 0, "calls": 0, "error": None}
+
+    def ask(self, pos_id: int, buys: list) -> None:
+        """buys: [(wallet, signature of its first buy in the coin)]"""
+        try:
+            self.q.put_nowait((pos_id, buys))
+        except queue.Full:
+            self.res[pos_id] = {"ok": True, "why": "không kiểm nguồn vốn (hàng đợi đầy)"}
+
+    def _call(self, m, p):
+        self.stat["calls"] += 1
+        return self.rpc(m, p)
+
+    def funder(self, wallet: str, before: str | None) -> str | None:
+        if wallet in self.cache:
+            return self.cache[wallet]
+        out = None
+        p = {"limit": 12, **({"before": before} if before else {})}
+        for s in (self._call("getSignaturesForAddress", [wallet, p]) or [])[:4]:
+            tx = self._call("getTransaction", [s["signature"], {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 0}]) or {}
+            ins = list((tx.get("transaction") or {}).get("message", {}).get("instructions") or [])
+            for inner in (tx.get("meta") or {}).get("innerInstructions") or []:
+                ins += inner.get("instructions") or []
+            for i in ins:
+                pr = i.get("parsed") if isinstance(i, dict) else None
+                if not isinstance(pr, dict):
+                    continue
+                info = pr.get("info") or {}
+                if i.get("program") == "system" and pr.get("type") == "transfer" and info.get("destination") == wallet \
+                        and info.get("source") != wallet:
+                    out = info.get("source")
+                    break
+            if out:
+                break
+        self.cache[wallet] = out
+        return out
+
+    def is_busy(self, w: str) -> bool:
+        if w not in self.busy:
+            sigs = self._call("getSignaturesForAddress", [w, {"limit": self.BUSY_SIGS}]) or []
+            self.busy[w] = len(sigs) >= self.BUSY_SIGS
+        return self.busy[w]
+
+    def check(self, buys: list) -> dict:
+        if self.rpc is None:
+            return {"ok": True, "why": "không kiểm nguồn vốn (chưa có RPC)"}
+        by: dict[str, list] = {}
+        for w, sig in buys:
+            f = self.funder(w, sig)
+            if f:
+                by.setdefault(f, []).append(w)
+        for f, ws in by.items():
+            if len(ws) >= 2 and not self.is_busy(f):
+                return {"ok": False, "why": f"{len(ws)} ví mua lớn cùng nguồn vốn {f[:6]}…"}
+        return {"ok": True, "why": f"{len(buys)} ví mua lớn: nguồn vốn khác nhau"}
+
+    def run(self, stop: threading.Event) -> None:
+        while not stop.is_set():
+            try:
+                pid, buys = self.q.get(timeout=1)
+            except queue.Empty:
+                continue
+            try:
+                self.res[pid] = self.check(buys)
+                self.stat["error"] = None
+            except Exception as e:                               # RPC down: the rules alone decide (shown)
+                self.stat["error"] = f"{type(e).__name__}: {str(e)[:80]}"
+                self.res[pid] = {"ok": True, "why": f"không kiểm được nguồn vốn ({type(e).__name__})"}
+            self.stat["checked"] += 1
+            if len(self.cache) > 20000:
+                self.cache.clear()
+            if len(self.res) > 3000:
+                for k in list(self.res)[:500]:
+                    del self.res[k]
+
+
+def xs_eval(engine, db, c) -> None:
+    """Plans X / S on the coin's newest trade (same rules as the replay): the first pass opens the paper position."""
+    from insiders import flow as FL
+    if not c.tr:
+        return
+    t = c.tr[-1][0]
+    age = t - c.t0
+    for plan in XS_PLANS:
+        if plan in c.xs_done:
+            continue
+        lo, hi = (FL.X_FROM, FL.X_TO) if plan == "X" else (FL.S_FROM, FL.S_TO)
+        if age > hi:
+            c.xs_done.add(plan)
+            continue
+        if age < lo:
+            continue
+        f = FL.features(c.tr, c.t0, c.create_slot, t)
+        why = FL.x_check(f) if plan == "X" else FL.s_check(f, c.pb, c.tr)
+        if why:
+            continue
+        c.xs_done.add(plan)
+        top = FL.top_buyers(c.tr, t)
+        first = {}
+        for x in c.tr:
+            if x[2] and x[1] in top and x[1] not in first:
+                first[x[1]] = x[8]
+        w15 = f["w"]["15"]
+        note = (f"{age:.0f} giây · {f['independent']} ví độc lập · net 15s {w15['net']:+.2f} SOL · "
+                f"{w15['new']} người mua mới · MC {f['price'] * P.SUPPLY:.0f} SOL")
+        engine.bot.open_xs(db, c, plan, engine.now(), note, [(w, first.get(w)) for w in top])
+
+
 def features(c, book, now: float) -> dict:
     r = c.row
     minute = max(1 / 60, (now - c.t0) / 60)
@@ -307,6 +439,7 @@ class PaperBot:
         self.live = None                                        # insiders.livebot.LiveBot when the owner turned it on
         self.xcheck = XCheck()                                  # DD: metadata / X account (side thread, started in site.py)
         self.book = None                                        # the engine's SmartBook (DD re-checks the gates)
+        self.fund = FundCheck()                                 # X / S: funders of the top buyers (side thread, site.py)
         for p in store.q("SELECT * FROM nc_paper WHERE status IN ('wait', 'pending', 'open')"):
             self.pos.setdefault(p["mint"], []).append(p)
 
@@ -345,6 +478,33 @@ class PaperBot:
                                                 "sold": 0.0, "got_sol": 0.0, "stage": 0, "mode": "curve"})
         return True
 
+    def open_xs(self, db, c, plan: str, now: float, note: str, buys: list) -> None:
+        """Plans X / S: the rules passed; the funding check of the top buyers runs before the entry (status 'wait')."""
+        px = self.sol_usd()
+        size = round(PAPER_USD / px, 6) if px else SIZE_SOL
+        why = "đang kiểm nguồn vốn của các ví mua lớn"
+        cur = db.execute("INSERT INTO nc_paper (mint, symbol, cfg, signal_t, due_t, score, minute, size_sol, status, sold, got_sol, "
+                         "stage, mode, reason, note) VALUES (?,?,?,?,NULL,0,?,?,'wait',0,0,0,'curve',?,?)",
+                         (c.mint, c.row.get("symbol"), plan, now, round((now - c.t0) / 60, 2), size, why, note))
+        p = {"id": cur.lastrowid, "mint": c.mint, "symbol": c.row.get("symbol"), "cfg": plan, "due_t": None, "status": "wait",
+             "reason": why, "note": note, "signal_t": now, "size_sol": size, "peak": 1.0, "sold": 0.0, "got_sol": 0.0, "stage": 0,
+             "mode": "curve"}
+        self.pos.setdefault(c.mint, []).append(p)
+        self.fund.ask(p["id"], [b for b in buys if b[1]])
+
+    def _xs_wait(self, db, p, c, now: float) -> None:
+        if c is None or c.migrated:
+            self._set(db, p, status="closed", reason="không vào: coin rời curve khi đang kiểm", ratio=None, exit_t=now)
+            return
+        r = self.fund.res.get(p["id"])
+        if r is None and now - p["signal_t"] < XS_FUND_WAIT_S:
+            return
+        if r is not None and not r["ok"]:
+            self._set(db, p, status="closed", reason="không vào: " + r["why"], ratio=None, exit_t=now)
+            return
+        why = r["why"] if r else "không kiểm kịp nguồn vốn"
+        self._set(db, p, status="pending", due_t=now + F_LATENCY_S, reason=None, note=f"{p.get('note') or ''} · {why}")
+
     def _set(self, db, p, **kw):
         p.update(kw)
         db.execute(f"UPDATE nc_paper SET {', '.join(k + '=?' for k in kw)} WHERE id=?", (*kw.values(), p["id"]))
@@ -374,6 +534,7 @@ class PaperBot:
         cfg = CONFIGS[p["cfg"]]
         peak = max(p.get("peak") or 1.0, m)
         p["peak"], p["last_m"], p["last_t"] = peak, m, t
+        p["trough"] = min(p.get("trough") or 1.0, m)
         sold, got, stage = p.get("sold") or 0.0, p.get("got_sol") or 0.0, p.get("stage") or 0
         size, reason = p["size_sol"], force
         if cfg.get("scale"):
@@ -406,7 +567,7 @@ class PaperBot:
             got += (1 - sold) * m * size
             net = got - fixed_cost(stage, True)                  # the result a real wallet would see
             self._set(db, p, status="closed", exit_t=t, ratio=round(net / size, 4), exit_sol=round(net, 9), reason=reason,
-                      peak=round(peak, 4), sold=1.0, got_sol=round(got, 9), stage=stage)
+                      peak=round(peak, 4), sold=1.0, got_sol=round(got, 9), stage=stage, trough=round(p["trough"], 4))
             if self.live is not None:
                 self.live.paper_event("close", p)
 
@@ -454,7 +615,10 @@ class PaperBot:
     def _tick_mint(self, db, mint: str, c, now: float) -> None:
         for p in self.pos.get(mint) or []:
             if p["status"] == "wait":
-                self._dd(db, p, c, now)
+                if p["cfg"] in XS_PLANS:
+                    self._xs_wait(db, p, c, now)
+                else:
+                    self._dd(db, p, c, now)
                 continue
             if p["status"] == "pending":
                 if c is None or c.migrated:
@@ -522,7 +686,7 @@ def report(store, since: float = 0, engine=None) -> dict:
            "signals": len({r["mint"] for r in rows}), "since": since}
     for name, cfg in CONFIGS.items():
         rs = [r for r in rows if r["cfg"] == name]
-        if not rs and name not in OPEN_PLANS + ("F",):
+        if not rs and name not in OPEN_PLANS + ("F",) + XS_PLANS:
             continue
         done = [r for r in rs if r["status"] == "closed" and r["ratio"] is not None]
         nets = [r["ratio"] - 1 for r in done]
@@ -544,7 +708,8 @@ def report(store, since: float = 0, engine=None) -> dict:
                                 "partial": sum(1 for r in rs if r["status"] == "open" and (r.get("stage") or 0) > 0),
                                 "best": round(max(nets), 3) if nets else None, "worst": round(min(nets), 3) if nets else None,
                                 "top3_share": round(sum(sorted((x for x in nets if x > 0), reverse=True)[:3]) / sum(x for x in nets if x > 0), 3)
-                                if any(x > 0 for x in nets) else None, "by_score": bands}
+                                if any(x > 0 for x in nets) else None, "by_score": bands,
+                                "metrics": FL_metrics(done)}
     out["recent"] = positions(store, engine)
     return out
 

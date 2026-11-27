@@ -467,7 +467,7 @@ async function showBot(hours) {
   const sol2usd = (sol, p) => p.sol_usd && sol !== null && sol !== undefined ? `$${fmt(sol * p.sol_usd, 2)}` : `${fmt(sol, 4)} SOL`;
   const mcTxt = (p, key) => p[key + "_usd"] ? `$${fmt(p[key + "_usd"] / 1000, 1)}K` : p[key + "_sol"] ? usd(p[key + "_sol"]) : "–";
   const rec = (r.recent || []).slice(0, 40).map((p) => {
-    const st = p.status === "wait" ? "DD đang chờ" : p.status === "pending" ? "chờ khớp" : p.status === "open" ? (p.mode === "ext" ? "đang giữ · theo giá sau tốt nghiệp" : "đang giữ") : "đã đóng";
+    const st = p.status === "wait" ? (p.cfg === "DD" ? "DD đang chờ" : "đang kiểm nguồn vốn") : p.status === "pending" ? "chờ khớp" : p.status === "open" ? (p.mode === "ext" ? "đang giữ · theo giá sau tốt nghiệp" : "đang giữ") : "đã đóng";
     const res = p.status === "wait" ? `<span class="why">${esc(p.reason || "")}</span>` : p.status === "closed" ? (p.ratio ? `<b class="${p.ratio > 1 ? "up" : "dn"}">${pct(p.ratio - 1)}</b> · ${esc(p.reason || "")}` : esc(p.reason || "không khớp"))
       : p.now_total ? `<b class="${p.now_total > 1 ? "up" : "dn"}">${pct(p.now_total - 1)}</b> nếu bán hết lúc này` : "–";
     return `<div class="pcard"><div class="ph"><a href="#" data-m="${p.mint}"><b>${esc(p.symbol || "?")}</b></a> <span class="bd">${p.cfg}</span>
