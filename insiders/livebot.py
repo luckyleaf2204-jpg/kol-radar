@@ -32,6 +32,7 @@ RESERVE_SOL = float(os.environ.get("LIVEBOT_RESERVE_SOL") or 0.05)
 SLIPPAGE_BPS = int(os.environ.get("LIVEBOT_SLIPPAGE_BPS") or 1500)          # 15 %: new coins move fast
 PRIORITY_MAX_LAMPORTS = int(os.environ.get("LIVEBOT_PRIORITY_MAX_LAMPORTS") or 300_000)   # 0.0003 SOL at most
 CONFIRM_S = 45
+SELL_TRIES = ((SLIPPAGE_BPS, 1), (2500, 2), (4000, 4))        # a sell that fails is sent again: wider slippage, higher fee
 
 
 def _http(url: str, body: dict | None = None, timeout: int = 20):
@@ -112,33 +113,35 @@ class LiveBot:
         return int(r[0]["n"] or 0)
 
     # -- one order
-    def _swap(self, in_mint: str, out_mint: str, amount: int) -> tuple[str, dict]:
-        qte = self.jup(f"{JUP}/quote?inputMint={in_mint}&outputMint={out_mint}&amount={amount}&slippageBps={SLIPPAGE_BPS}")
+    def _swap(self, in_mint: str, out_mint: str, amount: int, slippage: int = SLIPPAGE_BPS, fee_x: int = 1) -> tuple[str, dict]:
+        qte = self.jup(f"{JUP}/quote?inputMint={in_mint}&outputMint={out_mint}&amount={amount}&slippageBps={slippage}")
         if not qte or qte.get("error") or not qte.get("outAmount"):
             raise RuntimeError(f"không có tuyến: {(qte or {}).get('error')}")
         sw = self.jup(f"{JUP}/swap", {"quoteResponse": qte, "userPublicKey": self.pubkey, "wrapAndUnwrapSol": True,
                                       "dynamicComputeUnitLimit": True,
-                                      "prioritizationFeeLamports": {"priorityLevelWithMaxLamports": {"maxLamports": PRIORITY_MAX_LAMPORTS,
+                                      "prioritizationFeeLamports": {"priorityLevelWithMaxLamports": {"maxLamports": PRIORITY_MAX_LAMPORTS * fee_x,
                                                                                                      "priorityLevel": "veryHigh"}}})
         from solders.transaction import VersionedTransaction
         tx = VersionedTransaction.from_bytes(base64.b64decode(sw["swapTransaction"]))
         signed = VersionedTransaction(tx.message, [self.kp])
         return base64.b64encode(bytes(signed)).decode(), qte
 
-    def _execute(self, kind: str, p: dict, in_mint: str, out_mint: str, amount: int) -> None:
+    def _execute(self, kind: str, p: dict, in_mint: str, out_mint: str, amount: int, slippage: int = SLIPPAGE_BPS, fee_x: int = 1,
+                 note: str | None = None) -> str:
+        """One order: returns its status ('ok' / 'failed' / 'unconfirmed' / 'error')."""
         with self.s.lock:
-            cur = self.s.db.execute("INSERT INTO live_order (pos_id, mint, symbol, kind, t, status, dry, req_amount) VALUES (?,?,?,?,?,?,?,?)",
-                                    (p["id"], p["mint"], p.get("symbol"), kind, self.now(), "sending", int(self.dry), amount))
+            cur = self.s.db.execute("INSERT INTO live_order (pos_id, mint, symbol, kind, t, status, dry, req_amount, note) VALUES (?,?,?,?,?,?,?,?,?)",
+                                    (p["id"], p["mint"], p.get("symbol"), kind, self.now(), "sending", int(self.dry), amount, note))
             self.s.db.commit()
             oid = cur.lastrowid
         try:
-            raw, qte = self._swap(in_mint, out_mint, amount)
+            raw, qte = self._swap(in_mint, out_mint, amount, slippage, fee_x)
             if self.dry:                                       # built + signed + simulated, never sent
                 sim = (self.rpc("simulateTransaction", [raw, {"encoding": "base64", "sigVerify": False, "replaceRecentBlockhash": True}])
                        or {}).get("value") or {}
                 ok = sim.get("err") is None
                 self._done(oid, "ok" if ok else "failed", None, qte, kind, note="DRY-RUN: mô phỏng" + ("" if ok else f" lỗi {sim.get('err')}"))
-                return
+                return "ok" if ok else "failed"
             sig = self.rpc("sendTransaction", [raw, {"encoding": "base64", "skipPreflight": True, "maxRetries": 3}])
             self.s.x("UPDATE live_order SET sig=? WHERE id=?", (sig, oid))
             st = None
@@ -150,19 +153,50 @@ class LiveBot:
                 time.sleep(3)
             if not st:
                 self._done(oid, "unconfirmed", sig, qte, kind, note=f"chưa xác nhận sau {CONFIRM_S}s")
-            elif st.get("err") is not None:
+                return "unconfirmed"
+            if st.get("err") is not None:
                 self._done(oid, "failed", sig, qte, kind, note=f"lỗi on-chain {st['err']}")
-            else:
-                self._done(oid, "ok", sig, qte, kind)
+                return "failed"
+            self._done(oid, "ok", sig, qte, kind, actual=self._actual(sig, p["mint"]))
+            return "ok"
         except Exception as e:                                  # never stops the bot: shown on the page
             self.stat["errors"] += 1
             self.stat["last_error"] = f"{type(e).__name__}: {str(e)[:120]}"
             self.s.x("UPDATE live_order SET status='error', note=? WHERE id=?", (self.stat["last_error"], oid))
+            return "error"
 
-    def _done(self, oid, status, sig, qte, kind, note=None) -> None:
-        """Amounts from the quote (Jupiter's in / out); the transaction itself is the proof (sig on Solscan)."""
+    def _actual(self, sig: str, mint: str) -> dict | None:
+        """What really moved in the wallet: SOL (fees included) and tokens, from the confirmed transaction itself."""
+        try:
+            tx = self.rpc("getTransaction", [sig, {"encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 0}])
+        except RuntimeError:
+            return None
+        if not tx:
+            return None
+        meta = tx.get("meta") or {}
+        keys = [k.get("pubkey") if isinstance(k, dict) else k for k in ((tx.get("transaction") or {}).get("message") or {}).get("accountKeys") or []]
+        if self.pubkey not in keys:
+            return None
+        i = keys.index(self.pubkey)
+        sol = ((meta.get("postBalances") or [0] * (i + 1))[i] - (meta.get("preBalances") or [0] * (i + 1))[i]) / 1e9
+        tok = 0
+        for rows, sign in ((meta.get("preTokenBalances"), -1), (meta.get("postTokenBalances"), 1)):
+            for b in rows or []:
+                if b.get("owner") == self.pubkey and b.get("mint") == mint:
+                    tok += sign * int((b.get("uiTokenAmount") or {}).get("amount") or 0)
+        return {"sol": sol, "tokens": tok}
+
+    def _done(self, oid, status, sig, qte, kind, note=None, actual: dict | None = None) -> None:
+        """Amounts as really moved (from the confirmed transaction: SOL with every fee, tokens); the quote when that
+        could not be read (marked in the note). The transaction itself is the proof (sig on Solscan)."""
         sol = int(qte["inAmount"]) / 1e9 if kind == "buy" else int(qte["outAmount"]) / 1e9
         tok = int(qte["outAmount"]) if kind == "buy" else int(qte["inAmount"])
+        if actual:
+            sol, tok = abs(actual["sol"]), abs(actual["tokens"]) or tok
+        elif status == "ok" and not self.dry:
+            note = (note + " · " if note else "") + "số liệu theo báo giá (chưa đọc được giao dịch)"
+        prev = (self.s.q("SELECT note FROM live_order WHERE id=?", (oid,)) or [{}])[0].get("note")
+        note = " · ".join(x for x in (prev, note) if x) or None          # the attempt's note is kept
         self.s.x("UPDATE live_order SET status=?, sig=?, sol=?, tokens=?, note=?, done_t=? WHERE id=?",
                  (status, sig, sol, tok, note, self.now(), oid))
         self.stat["orders"] += 1
@@ -188,8 +222,14 @@ class LiveBot:
         if held <= 0:
             return
         amount = held if kind == "close" else int(held * share)
-        if amount > 0:
-            self._execute("sell_all" if kind == "close" else "sell_part", p, p["mint"], WSOL, amount)
+        if amount <= 0:
+            return
+        for k, (slip, fee_x) in enumerate(SELL_TRIES, 1):           # a stop must not stay stuck: retried, wider each time
+            st = self._execute("sell_all" if kind == "close" else "sell_part", p, p["mint"], WSOL, amount, slip, fee_x,
+                               note=f"lần {k}/{len(SELL_TRIES)} · trượt giá tối đa {slip / 100:.0f}%" if k > 1 else None)
+            if st == "ok":
+                return
+        self.stat["last_error"] = f"bán {p.get('symbol') or p['mint'][:6]} không thành sau {len(SELL_TRIES)} lần"
 
     def run_forever(self, stop: threading.Event) -> None:
         while not stop.is_set():

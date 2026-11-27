@@ -34,6 +34,13 @@ PAPER_USD = float(os.environ.get("NC_PAPER_USD") or 10)        # size of one buy
 SIZE_SOL = float(os.environ.get("NC_PAPER_SOL") or 0.03)       # used when the SOL price is not known yet
 LATENCY_S = float(os.environ.get("NC_PAPER_LATENCY_S") or 10)
 FEE = 0.0125                                                   # pump.fun fee + creator fee, each side (approx.)
+TX_SOL = 0.0004                                                # network + priority fee of one transaction (a real bot pays it)
+RENT_SOL = 0.00204                                             # rent of the token account the first buy opens (not reclaimed)
+
+
+def fixed_cost(stage: int, closed: bool) -> float:
+    """SOL a real position pays whatever its size: the token account, the buy, each part sold, the final sell."""
+    return RENT_SOL + TX_SOL * (1 + stage + (1 if closed else 0))
 EXT_EVERY_S, EXT_STALE_S, MAX_HOLD_S, DEAD_S = 15, 1800, 72 * 3600, 1800
 CONFIGS = {                                                    # exit plans; A, C, D only close positions opened earlier
     "E": {"scale": True, "sl": 0.35, "first": 2.0, "part1": 0.5, "second": 5.0, "part2": 0.25, "trail": 0.40,
@@ -222,7 +229,8 @@ class PaperBot:
                 reason = f"hết {cfg['hold'] // 60} phút"
         if reason:
             got += (1 - sold) * m * size
-            self._set(db, p, status="closed", exit_t=t, ratio=round(got / size, 4), exit_sol=round(got, 9), reason=reason,
+            net = got - fixed_cost(stage, True)                  # the result a real wallet would see
+            self._set(db, p, status="closed", exit_t=t, ratio=round(net / size, 4), exit_sol=round(net, 9), reason=reason,
                       peak=round(peak, 4), sold=1.0, got_sol=round(got, 9), stage=stage)
             if self.live is not None:
                 self.live.paper_event("close", p)
@@ -348,11 +356,43 @@ def positions(store, engine=None, limit: int = 60) -> list[dict]:
         if r["status"] == "open":
             x["now_mult"] = round(m, 4) if m is not None else None                        # x of the entry price (full position)
             x["now_held_sol"] = round((1 - sold) * m * size, 6) if m is not None else None  # what the part still held is worth now
-            x["now_total"] = round((got + (1 - sold) * m * size) / size, 4) if m is not None and size else None   # if all sold now
+            stage = (mem.get("stage") if mem else r["stage"]) or 0
+            x["now_total"] = (round((got + (1 - sold) * m * size - fixed_cost(stage, True)) / size, 4)   # if all sold now, fees in
+                              if m is not None and size else None)
             if x["mode"] == "ext" and engine is not None and engine.bot.px.get(r["mint"]):
                 x["now_price_usd"] = engine.bot.px[r["mint"]][0]
                 x["now_mc_usd"] = round(engine.bot.px[r["mint"]][0] * P.SUPPLY)
             elif r["coin_mc_sol"]:
                 x["now_mc_sol"] = round(r["coin_mc_sol"], 1)
         out.append(x)
+    _attach_live(store, out)
     return out
+
+
+def _attach_live(store, rows: list[dict]) -> None:
+    """The real bot's fills beside the paper numbers: entry price vs the paper entry, and the real result."""
+    ids = [x["id"] for x in rows if x["cfg"] == "E"]
+    if not ids:
+        return
+    try:
+        orders = store.q(f"SELECT pos_id, kind, status, dry, sol, tokens FROM live_order WHERE pos_id IN ({','.join('?' * len(ids))}) "
+                         "AND status='ok' ORDER BY id", ids)
+    except Exception:                                           # no live_order table yet (older schema)
+        return
+    by: dict[int, list] = {}
+    for o in orders:
+        by.setdefault(o["pos_id"], []).append(o)
+    entry = {r["id"]: r["entry_price"] for r in store.q(f"SELECT id, entry_price FROM nc_paper WHERE id IN ({','.join('?' * len(ids))})", ids)}
+    for x in rows:
+        os_ = by.get(x["id"])
+        if not os_:
+            continue
+        buy = next((o for o in os_ if o["kind"] == "buy"), None)
+        back = sum(o["sol"] or 0 for o in os_ if o["kind"] != "buy")
+        x["live"] = {"dry": bool(buy and buy["dry"]), "spent_sol": buy["sol"] if buy else None, "back_sol": round(back, 6),
+                     "sells": sum(1 for o in os_ if o["kind"] != "buy")}
+        if buy and buy["tokens"] and entry.get(x["id"]):
+            live_px = buy["sol"] / (buy["tokens"] / 10 ** P.TOKEN_DEC)          # SOL per token really paid (fees in)
+            x["live"]["entry_vs_paper"] = round(live_px / entry[x["id"]] - 1, 4)  # > 0: the real bot paid more than the paper
+        if buy and x["status"] == "closed" and buy["sol"]:
+            x["live"]["result"] = round(back / buy["sol"] - 1, 4)

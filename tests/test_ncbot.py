@@ -141,3 +141,17 @@ def test_positions_show_bought_sold_held_and_price_now(tmp_path, monkeypatch):
     assert ep["status"] == "open" and ep["sold_pct"] == 50 and ep["held_pct"] == 50 and ep["size_usd"] == 10.0
     assert ep["got_sol"] > ep["size_sol"] and ep["now_mult"] > 3 and ep["now_total"] > 2.5 and ep["entry_mc_sol"]
     assert rows["B"]["status"] == "closed" and rows["B"]["held_pct"] == 0 and rows["B"]["ratio"] > 2
+
+
+def test_fixed_costs_are_in_the_result_and_the_real_fills_sit_beside_the_paper(tmp_path):
+    from insiders import track as T
+    assert abs(B.fixed_cost(0, True) - (B.RENT_SOL + 2 * B.TX_SOL)) < 1e-12      # buy + one sell + the token account
+    assert abs(B.fixed_cost(2, True) - (B.RENT_SOL + 4 * B.TX_SOL)) < 1e-12      # buy + x2 + x5 + the last sell
+    st = T.Store(tmp_path / "db.sqlite")
+    st.x("INSERT INTO nc_paper (id, mint, symbol, cfg, signal_t, score, minute, size_sol, status, entry_price, ratio, reason, sold, got_sol, stage, mode) "
+         "VALUES (1, 'M', 'X', 'E', 1, 70, 3, 0.04, 'closed', 0.00000004, 1.5, 'trailing', 1, 0.063, 1, 'curve')")
+    st.x("INSERT INTO live_order (pos_id, mint, kind, t, status, dry, sol, tokens) VALUES (1, 'M', 'buy', 1, 'ok', 0, 0.0421, 1000000000000)")
+    st.x("INSERT INTO live_order (pos_id, mint, kind, t, status, dry, sol, tokens) VALUES (1, 'M', 'sell_all', 2, 'ok', 0, 0.0600, 1000000000000)")
+    x = B.positions(st)[0]
+    assert x["live"]["dry"] is False and abs(x["live"]["entry_vs_paper"] - (0.0421 / 1e6 / 0.00000004 - 1)) < 1e-3   # paid 5 % more
+    assert abs(x["live"]["result"] - (0.06 / 0.0421 - 1)) < 1e-4 and x["live"]["sells"] == 1

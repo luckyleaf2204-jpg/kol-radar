@@ -17,6 +17,7 @@ MINT = "8DzqPteAAAkhozWJeWFwYS9ZiZLD2psU6BPiGFuwpump"
 class Chain:
     def __init__(self, balance_sol=10.0):
         self.calls, self.balance = [], balance_sol
+        self.tx, self.fail_sells, self.sending_sell = None, 0, False
 
     def __call__(self, method, params):
         self.calls.append(method)
@@ -27,7 +28,12 @@ class Chain:
         if method == "sendTransaction":
             return f"SIG{len(self.calls)}"
         if method == "getSignatureStatuses":
+            if self.fail_sells and self.sending_sell:
+                self.fail_sells -= 1
+                return {"value": [{"confirmationStatus": "confirmed", "err": {"InstructionError": [3, {"Custom": 6001}]}}]}
             return {"value": [{"confirmationStatus": "confirmed", "err": None}]}
+        if method == "getTransaction":
+            return self.tx                                              # None: the order falls back to the quote
         raise AssertionError(method)
 
 
@@ -129,3 +135,26 @@ def test_load_keypair_reads_both_formats(tmp_path):
     (tmp_path / "c.key").write_text("not a key")
     with pytest.raises(Exception):
         L.load_key(tmp_path / "c.key")
+
+
+def test_a_failed_sell_is_retried_wider_until_it_goes_through(tmp_path):
+    b, chain, seen, _ = bot(tmp_path, dry=False)
+    b.handle("open", POS, 1.0)
+    chain.sending_sell, chain.fail_sells = True, 2                     # the first two sells fail on chain (slippage)
+    b.handle("close", POS, 1.0)
+    sells = b.s.q("SELECT status, note FROM live_order WHERE kind='sell_all' ORDER BY id")
+    assert [r["status"] for r in sells] == ["failed", "failed", "ok"] and "40%" in sells[2]["note"]
+    quotes = [u for u, body in seen if body is None and u.split("inputMint=")[1].startswith(MINT)]
+    assert ["slippageBps=1500" in quotes[0], "slippageBps=2500" in quotes[1], "slippageBps=4000" in quotes[2]] == [True] * 3
+    assert b._held(7) == 0
+
+
+def test_amounts_come_from_the_confirmed_transaction(tmp_path):
+    b, chain, seen, kp = bot(tmp_path, dry=False)
+    w = str(kp.pubkey())
+    chain.tx = {"meta": {"preBalances": [1_000_000_000], "postBalances": [957_000_000],      # 0.043 SOL out: 0.04 + fees
+                         "preTokenBalances": [], "postTokenBalances": [{"owner": w, "mint": MINT, "uiTokenAmount": {"amount": "39000000000"}}]},
+                "transaction": {"message": {"accountKeys": [{"pubkey": w}]}}}
+    b.handle("open", POS, 1.0)
+    o = b.s.q("SELECT sol, tokens, note FROM live_order")[0]
+    assert abs(o["sol"] - 0.043) < 1e-9 and o["tokens"] == 39_000_000_000 and not o["note"]   # real cost, real tokens

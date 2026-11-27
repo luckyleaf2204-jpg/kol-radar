@@ -477,10 +477,12 @@ async function showBot(hours) {
         <div><span class="k">ĐÃ BÁN</span>${p.sold_pct}%<span class="why">${p.got_sol ? "thu " + sol2usd(p.got_sol, p) : "chưa bán"}</span></div>
         <div><span class="k">CÒN GIỮ</span>${p.held_pct}%<span class="why">${p.now_held_sol !== undefined && p.now_held_sol !== null ? "≈ " + sol2usd(p.now_held_sol, p) : "–"}</span></div>
         <div><span class="k">GIÁ HIỆN GIỜ</span>${p.now_mult ? "x" + fmt(p.now_mult, 2) : p.status === "closed" ? "–" : "…"}<span class="why">MC ${mcTxt(p, "now_mc")}${p.peak > 1 ? " · đỉnh x" + fmt(p.peak, 2) : ""}</span></div>
-      </div><div class="pr2">${res}</div></div>`;
+      </div><div class="pr2">${res}</div>${p.live ? `<div class="pr2 lv"><span class="bd ${p.live.dry ? "na" : "sm"}">${p.live.dry ? "THỬ" : "THẬT"}</span>
+        mua ${sol2usd(p.live.spent_sol, p)}${p.live.entry_vs_paper !== undefined ? ` · giá vào lệch <b class="${p.live.entry_vs_paper > 0 ? "dn" : "up"}">${pct(p.live.entry_vs_paper)}</b> so với paper` : ""}
+        ${p.live.sells ? ` · đã thu ${sol2usd(p.live.back_sol, p)}` : ""}${p.live.result !== undefined ? ` · kết quả thật <b class="${p.live.result > 0 ? "up" : "dn"}">${pct(p.live.result)}</b> (paper ${pct(p.ratio - 1)})` : ""}</div>` : ""}</div>`;
   }).join("");
   $("#side").innerHTML = `<button class="ghost x" id="cx">Đóng ✕</button><h2>Bot mua thử (paper)</h2>
-    <div class="sub">Không ký, không gửi giao dịch. Mỗi coin đạt <b>ĐIỂM ≥ ${r.score_min}</b> được "mua" khoảng $${fmt(r.paper_usd, 1)} ở giá thật <b>${r.latency_s} giây sau</b> tín hiệu, trừ phí ${fmt(r.fee * 100, 2)}% mỗi chiều và trượt giá theo curve. Cách bán chính là <b>E (bán dần)</b>; B chạy song song để so sánh.</div>
+    <div class="sub">Không ký, không gửi giao dịch. Mỗi coin đạt <b>ĐIỂM ≥ ${r.score_min}</b> được "mua" khoảng $${fmt(r.paper_usd, 1)} ở giá thật <b>${r.latency_s} giây sau</b> tín hiệu, trừ phí ${fmt(r.fee * 100, 2)}% mỗi chiều, trượt giá theo curve và phí cố định của ví thật (phí giao dịch + tiền thuê tài khoản token). Cách bán chính là <b>E (bán dần)</b>; B chạy song song để so sánh.</div>
     <div class="chips" style="margin:8px 0">${[6, 24, 72, 168].map((h) => `<button data-h="${h}" class="${h === hours ? "on" : ""}">${h < 48 ? h + " giờ" : h / 24 + " ngày"}</button>`).join("")}</div>
     <div class="why">${r.signals} coin có tín hiệu ĐIỂM trong khoảng này.</div>
     <div class="hscroll"><table class="bt botcfg"><thead><tr><th>Cách bán</th><th class="r">Lệnh xong</th><th class="r">Thắng</th><th class="r">TB mỗi lệnh</th><th class="r">Lãi / lỗ</th></tr></thead><tbody>${rows}</tbody></table></div>
