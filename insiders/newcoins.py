@@ -348,7 +348,7 @@ class Engine:
                 self._observe(db, c.mint, c.t0, now, c.obs, self._price_state(c), self._feat(c))
                 if c.row["platform"] == "pump.fun" and len(c.scored) < len(ncbot.CHECKS):
                     ncbot.evaluate(self, db, c, now)            # the "Điểm chú ý" checkpoints (+ paper entries)
-                if c.row["platform"] == "pump.fun" and len(c.tr) != c.xs_n and len(c.xs_done) < len(ncbot.XS_PLANS):
+                if c.row["platform"] == "pump.fun" and len(c.tr) != c.xs_n and not set(ncbot.XS_PLANS) <= c.xs_done:
                     c.xs_n = len(c.tr)                          # plans X / S: judged on each new trade
                     ncbot.xs_eval(self, db, c)
                 if c.row["platform"] == "pump.fun" and not c.fchk and now >= c.t0 + ncbot.F_AGE_S:

@@ -101,6 +101,7 @@ def test_engine_opens_x_waits_for_the_funding_check_then_fills(tmp_path):
     from test_ncbot import addr
     from test_newcoins import create, drain, eng, logs, trade
     from test_newcoins import T0 as E0
+    from test_newcoins import MINT as MINT_
     now = [E0 + 2]
     st, e = eng(tmp_path)
     e.now = lambda: now[0]
@@ -114,6 +115,8 @@ def test_engine_opens_x_waits_for_the_funding_check_then_fills(tmp_path):
     e.step(drain(e))
     x = st.q("SELECT * FROM nc_paper WHERE cfg='X'")
     assert len(x) == 1 and x[0]["status"] == "wait" and "ví độc lập" in x[0]["note"]
+    xs = st.q("SELECT cfg, status FROM nc_paper WHERE cfg IN ('XS', 'XSF')")
+    assert [r["cfg"] for r in xs][:1] == ["XS"] and {r["status"] for r in xs} == {"wait"}   # same signal, one funding check
     e.bot.fund.res[x[0]["id"]] = {"ok": True, "why": "3 ví mua lớn: nguồn vốn khác nhau"}
     e.step([])
     x = st.q("SELECT * FROM nc_paper WHERE cfg='X'")[0]
@@ -123,5 +126,31 @@ def test_engine_opens_x_waits_for_the_funding_check_then_fills(tmp_path):
     now[0] = E0 + 80
     e.step(drain(e))
     assert st.q("SELECT status FROM nc_paper WHERE cfg='X'")[0]["status"] == "open"
+    assert st.q("SELECT status FROM nc_paper WHERE cfg='XS'")[0]["status"] == "open"
+    assert "XS" in e.coins[MINT_].xs_done                                 # no second entry for XS on this coin (S later)
     rep = B.report(st)
     assert "X" in rep["configs"] and "S" in rep["configs"]
+
+
+def test_xs_takes_x_first_then_s_only_on_coins_x_did_not_take(monkeypatch):
+    from types import SimpleNamespace as NS
+    calls = []
+    bot = NS(sol_usd=lambda: 250.0, open_xs=lambda db, c, plans, now, note, buys: calls.append((c.mint, list(plans))))
+    eng_ = NS(bot=bot, now=lambda: 0)
+    monkeypatch.setattr(F, "x_check", lambda f: [])
+    monkeypatch.setattr(F, "s_check", lambda f, pb, trs: [])
+
+    def coin(mint, age, done=()):
+        return NS(mint=mint, t0=T0, create_slot=SLOT, pb=F.Pullback(), xs_done=set(done),
+                  tr=[tr(0, "dev", 1, 1.0, P0, slot=SLOT, dev=1), tr(age, "a", 1, 0.5, 1e-7)])
+    a = coin("A", 70)                                                     # X passes: X + XS (MC 100 SOL x 250 = 25K: no XSF)
+    B.xs_eval(eng_, None, a)
+    a.tr.append(tr(150, "b", 1, 0.5, 1e-7))
+    B.xs_eval(eng_, None, a)                                              # S later on the same coin: S only
+    b = coin("B", 150, done={"X"})                                        # X never passed on B: S + XS
+    B.xs_eval(eng_, None, b)
+    assert calls == [("A", ["X", "XS"]), ("A", ["S"]), ("B", ["S", "XS"])]
+    c = coin("C", 70)
+    c.tr[-1] = tr(70, "a", 1, 0.5, 3e-8)                                  # MC 30 SOL x 250 = 7.5K: F's band
+    B.xs_eval(eng_, None, c)
+    assert calls[-1] == ("C", ["X", "XS", "XSF"])

@@ -35,7 +35,9 @@ top 3 at 3 s latency; the baseline lost 6-10 %): kept on paper to confirm or kil
 Plans X (Early Flow) and S (First Pullback), the owner's test plan of 2026-11-27: rules in insiders/flow.py (one set of
 measures for both; the replay tools/replay_xs.py uses the same functions). When the rules pass, the top buyers' last SOL
 funder is looked up (FundCheck, side thread, at most XS_FUND_WAIT_S): 2 of them funded by the same wallet = skipped.
-Exits as F. Paper only, never followed by the real bot."""
+Exits as F. Paper only, never followed by the real bot.
+Plan XS (2026-11-27, from the replay): X's entry; when X did not take the coin, S's; never a second entry on one coin
+(S after X on the same coin lost 21 % in the replay). XSF = XS only when the MC is F's band ($6-10K) at the signal."""
 from __future__ import annotations
 
 import json
@@ -75,6 +77,10 @@ CONFIGS = {                                                    # exit plans; A, 
           "label": "Early Flow: 60-120 giây, net flow dương 2 cửa sổ 15s, ≥5 ví độc lập, người mua mới tăng · thoát như F"},
     "S": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "xs",
           "label": "First Pullback: phút 2-5, nhịp tăng đầu rồi điều chỉnh 10-25%, lực mua quay lại, vượt đỉnh nhịp hồi · thoát như F"},
+    "XS": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "xs",
+           "label": "gộp X + S: vào theo X; coin X không vào thì xét S; mỗi coin chỉ vào 1 lần (không vào sóng hai) · thoát như F"},
+    "XSF": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "xs",
+            "label": "như XS, chỉ khi MC lúc tín hiệu $6-10K (vùng của F) · thoát như F"},
     "A": {"tp": 1.5, "sl": 0.30, "hold": 900, "label": "(cũ) chốt +50% · cắt -30% · 15 phút"},
     "C": {"arm": 1.3, "trail": 0.25, "sl": 0.35, "hold": 3600, "label": "(cũ) trailing từ +30% bám đỉnh -25% · 60 phút"},
     "D": {"tp": 3.0, "sl": 0.50, "hold": 3600, "label": "(cũ) chốt x3 · cắt -50% · 60 phút"},
@@ -87,7 +93,8 @@ DD_X_MIN_DAYS, DD_X_MIN_TWEETS = 30, 20
 F_AGE_S, F_ALIVE_S = 45, 60                                     # F: age of the check; a trade in the last 60 s = still alive
 F_MC_LO, F_MC_HI = 6_000.0, 10_000.0
 F_LATENCY_S = float(os.environ.get("NC_F_LATENCY_S") or 3)
-XS_PLANS = ("X", "S")
+XS_PLANS = ("X", "S")                                           # the rules judged per coin (insiders.flow)
+FUND_PLANS = ("X", "S", "XS", "XSF")                             # positions that wait for the funding check
 XS_FUND_WAIT_S = 20                                             # longest wait for the funding check of the top buyers
 
 
@@ -314,6 +321,8 @@ def xs_eval(engine, db, c) -> None:
         lo, hi = (FL.X_FROM, FL.X_TO) if plan == "X" else (FL.S_FROM, FL.S_TO)
         if age > hi:
             c.xs_done.add(plan)
+            if plan == "S":
+                c.xs_done.add("XS")
             continue
         if age < lo:
             continue
@@ -328,9 +337,16 @@ def xs_eval(engine, db, c) -> None:
             if x[2] and x[1] in top and x[1] not in first:
                 first[x[1]] = x[8]
         w15 = f["w"]["15"]
-        note = (f"{age:.0f} giây · {f['independent']} ví độc lập · net 15s {w15['net']:+.2f} SOL · "
+        note = (f"{plan} · {age:.0f} giây · {f['independent']} ví độc lập · net 15s {w15['net']:+.2f} SOL · "
                 f"{w15['new']} người mua mới · MC {f['price'] * P.SUPPLY:.0f} SOL")
-        engine.bot.open_xs(db, c, plan, engine.now(), note, [(w, first.get(w)) for w in top])
+        plans = [plan]
+        if "XS" not in c.xs_done:                                # XS: one entry per coin, X first, else S
+            c.xs_done.add("XS")
+            plans.append("XS")
+            px = engine.bot.sol_usd()
+            if px and F_MC_LO <= f["price"] * P.SUPPLY * px < F_MC_HI:
+                plans.append("XSF")
+        engine.bot.open_xs(db, c, plans, engine.now(), note, [(w, first.get(w)) for w in top])
 
 
 def features(c, book, now: float) -> dict:
@@ -478,25 +494,28 @@ class PaperBot:
                                                 "sold": 0.0, "got_sol": 0.0, "stage": 0, "mode": "curve"})
         return True
 
-    def open_xs(self, db, c, plan: str, now: float, note: str, buys: list) -> None:
-        """Plans X / S: the rules passed; the funding check of the top buyers runs before the entry (status 'wait')."""
+    def open_xs(self, db, c, plans, now: float, note: str, buys: list) -> None:
+        """Plans X / S (and XS / XSF on the same signal): the rules passed; ONE funding check of the top buyers runs
+        before the entry (status 'wait'), shared by the positions of this signal."""
         px = self.sol_usd()
         size = round(PAPER_USD / px, 6) if px else SIZE_SOL
-        why = "đang kiểm nguồn vốn của các ví mua lớn"
-        cur = db.execute("INSERT INTO nc_paper (mint, symbol, cfg, signal_t, due_t, score, minute, size_sol, status, sold, got_sol, "
-                         "stage, mode, reason, note) VALUES (?,?,?,?,NULL,0,?,?,'wait',0,0,0,'curve',?,?)",
-                         (c.mint, c.row.get("symbol"), plan, now, round((now - c.t0) / 60, 2), size, why, note))
-        p = {"id": cur.lastrowid, "mint": c.mint, "symbol": c.row.get("symbol"), "cfg": plan, "due_t": None, "status": "wait",
-             "reason": why, "note": note, "signal_t": now, "size_sol": size, "peak": 1.0, "sold": 0.0, "got_sol": 0.0, "stage": 0,
-             "mode": "curve"}
-        self.pos.setdefault(c.mint, []).append(p)
-        self.fund.ask(p["id"], [b for b in buys if b[1]])
+        why, key = "đang kiểm nguồn vốn của các ví mua lớn", None
+        for plan in ([plans] if isinstance(plans, str) else plans):
+            cur = db.execute("INSERT INTO nc_paper (mint, symbol, cfg, signal_t, due_t, score, minute, size_sol, status, sold, got_sol, "
+                             "stage, mode, reason, note) VALUES (?,?,?,?,NULL,0,?,?,'wait',0,0,0,'curve',?,?)",
+                             (c.mint, c.row.get("symbol"), plan, now, round((now - c.t0) / 60, 2), size, why, note))
+            key = key or cur.lastrowid
+            self.pos.setdefault(c.mint, []).append({"id": cur.lastrowid, "fund_key": key, "mint": c.mint, "symbol": c.row.get("symbol"),
+                                                    "cfg": plan, "due_t": None, "status": "wait", "reason": why, "note": note,
+                                                    "signal_t": now, "size_sol": size, "peak": 1.0, "sold": 0.0, "got_sol": 0.0,
+                                                    "stage": 0, "mode": "curve"})
+        self.fund.ask(key, [b for b in buys if b[1]])
 
     def _xs_wait(self, db, p, c, now: float) -> None:
         if c is None or c.migrated:
             self._set(db, p, status="closed", reason="không vào: coin rời curve khi đang kiểm", ratio=None, exit_t=now)
             return
-        r = self.fund.res.get(p["id"])
+        r = self.fund.res.get(p.get("fund_key") or p["id"])
         if r is None and now - p["signal_t"] < XS_FUND_WAIT_S:
             return
         if r is not None and not r["ok"]:
@@ -615,7 +634,7 @@ class PaperBot:
     def _tick_mint(self, db, mint: str, c, now: float) -> None:
         for p in self.pos.get(mint) or []:
             if p["status"] == "wait":
-                if p["cfg"] in XS_PLANS:
+                if p["cfg"] in FUND_PLANS:
                     self._xs_wait(db, p, c, now)
                 else:
                     self._dd(db, p, c, now)
@@ -686,7 +705,7 @@ def report(store, since: float = 0, engine=None) -> dict:
            "signals": len({r["mint"] for r in rows}), "since": since}
     for name, cfg in CONFIGS.items():
         rs = [r for r in rows if r["cfg"] == name]
-        if not rs and name not in OPEN_PLANS + ("F",) + XS_PLANS:
+        if not rs and name not in OPEN_PLANS + ("F",) + FUND_PLANS:
             continue
         done = [r for r in rs if r["status"] == "closed" and r["ratio"] is not None]
         nets = [r["ratio"] - 1 for r in done]
