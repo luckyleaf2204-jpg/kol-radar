@@ -555,7 +555,7 @@ def nc_get(nc, store, path: str, raw: str) -> tuple[int, object]:
             hours = max(1, min(24 * 30, int(q.get("hours") or 24)))
         except ValueError:
             hours = 24
-        return 200, ncbot.report(st, time.time() - hours * 3600)
+        return 200, ncbot.report(st, time.time() - hours * 3600, eng)
     if name == "export":                                        # "Tải dữ liệu ví về": everything about the watched wallets
         return 200, export_watch(st)
     if name == "requests":                                      # coins the user asked to research (table esm_pending_mint)

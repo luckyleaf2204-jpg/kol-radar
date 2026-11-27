@@ -464,16 +464,28 @@ async function showBot(hours) {
     <td class="r">${c.closed}${c.open ? `<div class="why">${c.open} đang giữ${c.partial ? ` · ${c.partial} đã bán một phần` : ""}${c.riding ? ` · ${c.riding} sau tốt nghiệp` : ""}</div>` : ""}</td><td class="r">${c.win === null ? "–" : fmt(c.win * 100, 0) + "%"}</td>
     <td class="r ${c.avg > 0 ? "up" : c.avg < 0 ? "dn" : ""}">${pct(c.avg)}<div class="why">trung vị ${pct(c.median)}</div></td>
     <td class="r ${c.pnl_sol > 0 ? "up" : c.pnl_sol < 0 ? "dn" : ""}">${fmt(c.pnl_sol, 3)} SOL<div class="why">sụt tối đa ${fmt(c.max_dd_sol, 3)}</div></td></tr>`).join("");
-  const rec = (r.recent || []).slice(0, 40).map((p) => `<tr><td><a href="#" data-m="${p.mint}">${esc(p.symbol || "?")}</a> <span class="bd">${p.cfg}</span></td>
-    <td class="r">${p.score}<div class="why">phút ${fmt(p.minute, 0)}</div></td><td class="r ${p.ratio > 1 ? "up" : p.ratio && p.ratio < 1 ? "dn" : ""}">${p.ratio ? pct(p.ratio - 1) : p.status === "open" ? (p.stage ? `đã bán ${fmt(p.sold * 100, 0)}%` : "đang giữ") + (p.mode === "ext" ? `<div class="why">theo giá sau tốt nghiệp</div>` : "") + (p.peak > 1 ? `<div class="why">đỉnh x${fmt(p.peak, 2)}</div>` : "") : p.status === "pending" ? "chờ khớp" : "–"}</td>
-    <td>${esc(p.reason || "")}</td></tr>`).join("");
+  const sol2usd = (sol, p) => p.sol_usd && sol !== null && sol !== undefined ? `$${fmt(sol * p.sol_usd, 2)}` : `${fmt(sol, 4)} SOL`;
+  const mcTxt = (p, key) => p[key + "_usd"] ? `$${fmt(p[key + "_usd"] / 1000, 1)}K` : p[key + "_sol"] ? usd(p[key + "_sol"]) : "–";
+  const rec = (r.recent || []).slice(0, 40).map((p) => {
+    const st = p.status === "pending" ? "chờ khớp" : p.status === "open" ? (p.mode === "ext" ? "đang giữ · theo giá sau tốt nghiệp" : "đang giữ") : "đã đóng";
+    const res = p.status === "closed" ? (p.ratio ? `<b class="${p.ratio > 1 ? "up" : "dn"}">${pct(p.ratio - 1)}</b> · ${esc(p.reason || "")}` : esc(p.reason || "không khớp"))
+      : p.now_total ? `<b class="${p.now_total > 1 ? "up" : "dn"}">${pct(p.now_total - 1)}</b> nếu bán hết lúc này` : "–";
+    return `<div class="pcard"><div class="ph"><a href="#" data-m="${p.mint}"><b>${esc(p.symbol || "?")}</b></a> <span class="bd">${p.cfg}</span>
+        <span class="why">${esc(st)}</span><span class="grow"></span><span class="why">điểm ${p.score} · phút ${fmt(p.minute, 0)}</span></div>
+      <div class="pg">
+        <div><span class="k">VÀO</span>${sol2usd(p.size_sol, p)}<span class="why">MC ${mcTxt(p, "entry_mc")}${p.entry_t ? " · " + age(now() - p.entry_t) + " trước" : ""}</span></div>
+        <div><span class="k">ĐÃ BÁN</span>${p.sold_pct}%<span class="why">${p.got_sol ? "thu " + sol2usd(p.got_sol, p) : "chưa bán"}</span></div>
+        <div><span class="k">CÒN GIỮ</span>${p.held_pct}%<span class="why">${p.now_held_sol !== undefined && p.now_held_sol !== null ? "≈ " + sol2usd(p.now_held_sol, p) : "–"}</span></div>
+        <div><span class="k">GIÁ HIỆN GIỜ</span>${p.now_mult ? "x" + fmt(p.now_mult, 2) : p.status === "closed" ? "–" : "…"}<span class="why">MC ${mcTxt(p, "now_mc")}${p.peak > 1 ? " · đỉnh x" + fmt(p.peak, 2) : ""}</span></div>
+      </div><div class="pr2">${res}</div></div>`;
+  }).join("");
   $("#side").innerHTML = `<button class="ghost x" id="cx">Đóng ✕</button><h2>Bot mua thử (paper)</h2>
     <div class="sub">Không ký, không gửi giao dịch. Mỗi coin đạt <b>ĐIỂM ≥ ${r.score_min}</b> được "mua" khoảng $${fmt(r.paper_usd, 1)} ở giá thật <b>${r.latency_s} giây sau</b> tín hiệu, trừ phí ${fmt(r.fee * 100, 2)}% mỗi chiều và trượt giá theo curve. Cách bán chính là <b>E (bán dần)</b>; B chạy song song để so sánh.</div>
     <div class="chips" style="margin:8px 0">${[6, 24, 72, 168].map((h) => `<button data-h="${h}" class="${h === hours ? "on" : ""}">${h < 48 ? h + " giờ" : h / 24 + " ngày"}</button>`).join("")}</div>
     <div class="why">${r.signals} coin có tín hiệu ĐIỂM trong khoảng này.</div>
     <div class="hscroll"><table class="bt botcfg"><thead><tr><th>Cách bán</th><th class="r">Lệnh xong</th><th class="r">Thắng</th><th class="r">TB mỗi lệnh</th><th class="r">Lãi / lỗ</th></tr></thead><tbody>${rows}</tbody></table></div>
     <div class="note">Cửa để chạy tiền thật: ≥ 200 lệnh, lãi trung bình mỗi lệnh dương, không phụ thuộc 1–2 lệnh lớn (xem cột trung vị), sụt vốn trong giới hạn.</div>
-    <h3>Lệnh gần nhất</h3><div class="hscroll"><table class="bt"><tbody>${rec || "<tr><td class='why'>Chưa có lệnh nào.</td></tr>"}</tbody></table></div>
+    <h3>Lệnh gần nhất</h3>${rec || "<div class='why'>Chưa có lệnh nào.</div>"}
     ${liveBox(lb)}`;
   $("#cx").onclick = closeSide;
   const sw = $("#lbsw");

@@ -217,3 +217,12 @@ input[type=search] { width: 100%; }
   .hd .tabs button { flex: 1; padding: 8px 4px; }
   .hd .live { padding: 4px 8px; font-size: 11px; }
 }
+
+/* one card per paper position: bought / sold / held / price now */
+.pcard { background: var(--card); border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px; margin: 0 0 8px; }
+.pcard .ph { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+.pg > div { display: grid; gap: 1px; font: 700 14px var(--mono); }
+.pg .k { font: 600 9px var(--mono); color: var(--dim); letter-spacing: .06em; } .pg .why { font: 400 11px var(--sans); }
+.pr2 { margin-top: 6px; font-size: 13px; }
+@media (max-width: 760px) { .pg { grid-template-columns: repeat(2, 1fr); } }

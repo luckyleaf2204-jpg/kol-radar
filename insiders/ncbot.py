@@ -293,7 +293,7 @@ class PaperBot:
             self.pos.pop(mint, None)
 
 
-def report(store, since: float = 0) -> dict:
+def report(store, since: float = 0, engine=None) -> dict:
     """Per exit plan: trades, wins, net result after fees / impact / latency, and by score band."""
     rows = store.q("SELECT * FROM nc_paper WHERE signal_t >= ?", (since,))
     out = {"configs": {}, "size_sol": SIZE_SOL, "paper_usd": PAPER_USD, "latency_s": LATENCY_S, "fee": FEE, "score_min": SCORE_MIN,
@@ -323,6 +323,36 @@ def report(store, since: float = 0) -> dict:
                                 "best": round(max(nets), 3) if nets else None, "worst": round(min(nets), 3) if nets else None,
                                 "top3_share": round(sum(sorted((x for x in nets if x > 0), reverse=True)[:3]) / sum(x for x in nets if x > 0), 3)
                                 if any(x > 0 for x in nets) else None, "by_score": bands}
-    out["recent"] = store.q("SELECT mint, symbol, cfg, score, minute, signal_t, entry_t, exit_t, ratio, reason, status, stage, sold, got_sol, "
-                            "size_sol, mode, peak FROM nc_paper ORDER BY id DESC LIMIT 60")
+    out["recent"] = positions(store, engine)
+    return out
+
+
+def positions(store, engine=None, limit: int = 60) -> list[dict]:
+    """The latest positions, each with: what was bought, for how much, what was sold and got back, what is still held,
+    the coin's price now and the position's multiple now (what selling everything now would give / its cost)."""
+    sol_usd = getattr(engine, "sol_usd", None) if engine else None
+    live = {p["id"]: p for ps in (engine.bot.pos.values() if engine else []) for p in ps}
+    rows = store.q("SELECT p.*, c.price AS coin_price, c.mc_sol AS coin_mc_sol, c.t_create FROM nc_paper p LEFT JOIN nc_coin c ON c.mint=p.mint "
+                   "ORDER BY p.id DESC LIMIT ?", (limit,))
+    out = []
+    for r in rows:
+        mem = live.get(r["id"]) or {}
+        size, sold, got = r["size_sol"] or 0, (mem.get("sold") if mem else r["sold"]) or 0, (mem.get("got_sol") if mem else r["got_sol"]) or 0
+        m = mem.get("last_m")
+        x = {"id": r["id"], "mint": r["mint"], "symbol": r["symbol"], "cfg": r["cfg"], "score": r["score"], "minute": r["minute"],
+             "status": r["status"], "mode": mem.get("mode") or r["mode"], "reason": r["reason"], "signal_t": r["signal_t"],
+             "entry_t": r["entry_t"], "exit_t": r["exit_t"], "size_sol": size, "size_usd": round(size * sol_usd, 2) if sol_usd else None,
+             "entry_mc_sol": round(r["entry_price"] * P.SUPPLY, 1) if r["entry_price"] else None,
+             "sold_pct": round(sold * 100), "got_sol": round(got, 6), "held_pct": round((1 - sold) * 100) if r["status"] != "closed" else 0,
+             "peak": mem.get("peak") or r["peak"], "ratio": r["ratio"], "sol_usd": sol_usd}
+        if r["status"] == "open":
+            x["now_mult"] = round(m, 4) if m is not None else None                        # x of the entry price (full position)
+            x["now_held_sol"] = round((1 - sold) * m * size, 6) if m is not None else None  # what the part still held is worth now
+            x["now_total"] = round((got + (1 - sold) * m * size) / size, 4) if m is not None and size else None   # if all sold now
+            if x["mode"] == "ext" and engine is not None and engine.bot.px.get(r["mint"]):
+                x["now_price_usd"] = engine.bot.px[r["mint"]][0]
+                x["now_mc_usd"] = round(engine.bot.px[r["mint"]][0] * P.SUPPLY)
+            elif r["coin_mc_sol"]:
+                x["now_mc_sol"] = round(r["coin_mc_sol"], 1)
+        out.append(x)
     return out

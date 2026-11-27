@@ -128,3 +128,16 @@ def test_a_dev_sale_is_shown_but_no_longer_excludes(tmp_path):
     e.step([])
     r = st.q("SELECT pass, gates, features FROM nc_score WHERE mint=?", (MINT,))[0]
     assert "dev đã bán" not in json.loads(r["gates"]) and json.loads(r["features"])["dev_sold"] is True
+
+
+def test_positions_show_bought_sold_held_and_price_now(tmp_path, monkeypatch):
+    now = [T0 + 5]
+    st, e, vs, vt = _strong(tmp_path, monkeypatch, now)
+    e.put("x2", 301, logs(trade(W[1], 0.2, 5_000_000, ts=T0 + 75, vsol=vs, vtok=vt)), T0 + 75)
+    e.put("x3", 302, logs(trade(W[2], 5.0, 1_000_000, ts=T0 + 90, vsol=vs * 2, vtok=vt // 2)), T0 + 90)   # ~x4: E sold half
+    e.step(drain(e))
+    rows = {p["cfg"]: p for p in B.positions(st, e)}
+    ep = rows["E"]
+    assert ep["status"] == "open" and ep["sold_pct"] == 50 and ep["held_pct"] == 50 and ep["size_usd"] == 10.0
+    assert ep["got_sol"] > ep["size_sol"] and ep["now_mult"] > 3 and ep["now_total"] > 2.5 and ep["entry_mc_sol"]
+    assert rows["B"]["status"] == "closed" and rows["B"]["held_pct"] == 0 and rows["B"]["ratio"] > 2
