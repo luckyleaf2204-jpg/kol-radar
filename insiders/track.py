@@ -239,6 +239,14 @@ MIGRATIONS = [
     CREATE INDEX IF NOT EXISTS ncp_status ON nc_paper (status);
     CREATE INDEX IF NOT EXISTS ncp_t ON nc_paper (signal_t);
     """,
+    # v9 (2026-11-27): paper positions sold in parts (scale-out) and followed off the curve. New columns only.
+    """
+    ALTER TABLE nc_paper ADD COLUMN sold REAL DEFAULT 0;
+    ALTER TABLE nc_paper ADD COLUMN got_sol REAL DEFAULT 0;
+    ALTER TABLE nc_paper ADD COLUMN stage INTEGER DEFAULT 0;
+    ALTER TABLE nc_paper ADD COLUMN mode TEXT DEFAULT 'curve';
+    ALTER TABLE nc_paper ADD COLUMN last_t REAL;
+    """,
 ]
 
 
@@ -274,12 +282,23 @@ class Store:
                 self.db.commit()                              # the online backup API also takes pages still in the WAL
                 copy_db(self.path, f"{self.path}.v{ver}.bak")
             for i, sql in enumerate(MIGRATIONS[ver:], start=ver + 1):
+                sql = self._skip_existing_columns(sql)
                 try:
                     self.db.executescript("BEGIN;" + sql + f"PRAGMA user_version={i};COMMIT;")   # all or nothing
                 except Exception:
                     if self.db.in_transaction:                # a failed step leaves the old schema and rows intact
                         self.db.rollback()
                     raise
+
+    def _skip_existing_columns(self, sql: str) -> str:
+        """SQLite has no ADD COLUMN IF NOT EXISTS: a column that is already there is not added again (a re-run is safe)."""
+        out = []
+        for line in sql.split("\n"):
+            m = re.match(r"\s*ALTER TABLE (\w+) ADD COLUMN (\w+)", line, re.I)
+            if m and any(r[1] == m.group(2) for r in self.db.execute(f"PRAGMA table_info({m.group(1)})")):
+                continue
+            out.append(line)
+        return "\n".join(out)
 
     def version(self) -> int:
         return self.db.execute("PRAGMA user_version").fetchone()[0]

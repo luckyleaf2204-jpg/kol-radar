@@ -461,14 +461,14 @@ async function showBot(hours) {
   const r = await api(`/api/nc/bot?hours=${hours}`);
   const pct = (v) => v === null || v === undefined ? "–" : `${v > 0 ? "+" : ""}${fmt(v * 100, 1)}%`;
   const rows = Object.entries(r.configs).map(([k, c]) => `<tr><td><b>${k}</b><div class="why">${esc(c.label)}</div></td>
-    <td class="r">${c.closed}${c.open ? `<div class="why">${c.open} đang giữ</div>` : ""}</td><td class="r">${c.win === null ? "–" : fmt(c.win * 100, 0) + "%"}</td>
+    <td class="r">${c.closed}${c.open ? `<div class="why">${c.open} đang giữ${c.partial ? ` · ${c.partial} đã bán một phần` : ""}${c.riding ? ` · ${c.riding} sau tốt nghiệp` : ""}</div>` : ""}</td><td class="r">${c.win === null ? "–" : fmt(c.win * 100, 0) + "%"}</td>
     <td class="r ${c.avg > 0 ? "up" : c.avg < 0 ? "dn" : ""}">${pct(c.avg)}<div class="why">trung vị ${pct(c.median)}</div></td>
     <td class="r ${c.pnl_sol > 0 ? "up" : c.pnl_sol < 0 ? "dn" : ""}">${fmt(c.pnl_sol, 3)} SOL<div class="why">sụt tối đa ${fmt(c.max_dd_sol, 3)}</div></td></tr>`).join("");
   const rec = (r.recent || []).slice(0, 40).map((p) => `<tr><td><a href="#" data-m="${p.mint}">${esc(p.symbol || "?")}</a> <span class="bd">${p.cfg}</span></td>
-    <td class="r">${p.score}<div class="why">phút ${fmt(p.minute, 0)}</div></td><td class="r ${p.ratio > 1 ? "up" : p.ratio && p.ratio < 1 ? "dn" : ""}">${p.ratio ? pct(p.ratio - 1) : p.status === "open" ? "đang giữ" : p.status === "pending" ? "chờ khớp" : "–"}</td>
+    <td class="r">${p.score}<div class="why">phút ${fmt(p.minute, 0)}</div></td><td class="r ${p.ratio > 1 ? "up" : p.ratio && p.ratio < 1 ? "dn" : ""}">${p.ratio ? pct(p.ratio - 1) : p.status === "open" ? (p.stage ? `đã bán ${fmt(p.sold * 100, 0)}%` : "đang giữ") + (p.mode === "ext" ? `<div class="why">theo giá sau tốt nghiệp</div>` : "") + (p.peak > 1 ? `<div class="why">đỉnh x${fmt(p.peak, 2)}</div>` : "") : p.status === "pending" ? "chờ khớp" : "–"}</td>
     <td>${esc(p.reason || "")}</td></tr>`).join("");
   $("#side").innerHTML = `<button class="ghost x" id="cx">Đóng ✕</button><h2>Bot mua thử (paper)</h2>
-    <div class="sub">Không ký, không gửi giao dịch. Mỗi coin đạt <b>ĐIỂM ≥ ${r.score_min}</b> được "mua" ${r.size_sol} SOL ở giá thật <b>${r.latency_s} giây sau</b> tín hiệu, trừ phí ${fmt(r.fee * 100, 2)}% mỗi chiều và trượt giá theo curve. 4 cách bán (A–D) chạy song song để so sánh.</div>
+    <div class="sub">Không ký, không gửi giao dịch. Mỗi coin đạt <b>ĐIỂM ≥ ${r.score_min}</b> được "mua" khoảng $${fmt(r.paper_usd, 1)} ở giá thật <b>${r.latency_s} giây sau</b> tín hiệu, trừ phí ${fmt(r.fee * 100, 2)}% mỗi chiều và trượt giá theo curve. Cách bán chính là <b>E (bán dần)</b>; B chạy song song để so sánh.</div>
     <div class="chips" style="margin:8px 0">${[6, 24, 72, 168].map((h) => `<button data-h="${h}" class="${h === hours ? "on" : ""}">${h < 48 ? h + " giờ" : h / 24 + " ngày"}</button>`).join("")}</div>
     <div class="why">${r.signals} coin có tín hiệu ĐIỂM trong khoảng này.</div>
     <table class="bt"><thead><tr><th>Cách bán</th><th class="r">Lệnh xong</th><th class="r">Thắng</th><th class="r">TB mỗi lệnh</th><th class="r">Lãi / lỗ</th></tr></thead><tbody>${rows}</tbody></table>

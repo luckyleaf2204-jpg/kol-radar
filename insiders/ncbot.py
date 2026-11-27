@@ -1,39 +1,49 @@
 """New Coins: the "Điểm chú ý" score and the PAPER bot that buys on it (nothing is ever signed or sent).
 
-Score (v1, rules, 2026-11-27): computed for every coin at 1, 3, 5 and 10 minutes from what the log stream already has
+Score (v1.1, 2026-11-27): computed for every coin at 1, 3, 5 and 10 minutes from what the log stream already has
 (no RPC call). A coin is EXCLUDED when one gate fails; otherwise it gets 0..90 points:
-  gates     dev sold · dev holds > 10 % · bundle (wallets of the creation slot hold > 20 %) · top-10 holders > 50 %
-            · sells > 80 % of buys (dumping) · fewer than 10 buyers
+  gates     dev holds > 10 % · bundle (wallets of the creation slot hold > 20 %) · top-10 holders > 50 %
+            · sells > 80 % of buys (dumping) · fewer than 10 buyers.  ("dev sold" is shown, no longer a gate: the
+            replay of 1 969 coins showed it kept winners out)
   momentum  40  real SOL in the curve per minute (4 SOL / min = full)                   [strongest signal in the research]
   buyers    25  new buyers per minute (15 = full) + buy pressure (sells < 50 % of buys)
   watched   25  OWNER GROUPS of watched wallets that bought >= 1 SOL (V2 grouping): 1 group = 12, >= 2 groups = 25
   project   10  not scored yet (needs the metadata fetch; kept out of the stream thread)
-Every evaluation is stored (nc_score) so the rules can be tuned on real outcomes; the first one >= SCORE_MIN with all
-gates passed raises the signal SCORE (nc_signal).
+Every evaluation is stored (nc_score); the first one >= SCORE_MIN (65: few, better coins) raises SCORE.
 
-Paper bot: on SCORE, each exit plan in CONFIGS buys SIZE_SOL at the curve state LATENCY_S later (the first trade at or
-after it: what a real order sent then would meet), pays FEE each side and the bonding-curve price impact (constant
-product on the virtual reserves), and exits on take-profit / stop-loss / trailing stop / max hold, or when the coin
-leaves the curve (migration) or its 120-minute window ends (last curve state). Positions: table nc_paper."""
+Paper bot: on SCORE, each plan of OPEN_PLANS buys ~PAPER_USD (in SOL at the entry) at the curve state LATENCY_S later
+(the first trade at or after it), pays FEE each side and the bonding-curve price impact. Plan E sells in parts:
+stop -35 % until x2; x2 -> sell 50 % (the stake is back); x5 -> sell 25 %; the last 25 % rides a 40 % trailing stop
+with no price cap; a coin that stops trading for 30 min before x2 is sold at its last price. When the coin leaves the
+curve (graduation) or its 120-minute window, E follows the Jupiter USD price (a side thread, free API) up to 72 h.
+Plan B (x2 / -40 % / 30 min) runs beside it for comparison. Positions: table nc_paper."""
 from __future__ import annotations
 
 import json
 import os
 import statistics as st
+import threading
+import time
+import urllib.request
 
 from insiders import pumplog as P
 
 CHECKS = (60, 180, 300, 600)                                   # seconds after creation
-SCORE_MIN = int(os.environ.get("NC_SCORE_MIN") or 55)
-SIZE_SOL = float(os.environ.get("NC_PAPER_SOL") or 0.1)
+SCORE_MIN = int(os.environ.get("NC_SCORE_MIN") or 65)
+PAPER_USD = float(os.environ.get("NC_PAPER_USD") or 7.5)       # size of one paper buy (the user: 5-10 USD)
+SIZE_SOL = float(os.environ.get("NC_PAPER_SOL") or 0.03)       # used when the SOL price is not known yet
 LATENCY_S = float(os.environ.get("NC_PAPER_LATENCY_S") or 10)
 FEE = 0.0125                                                   # pump.fun fee + creator fee, each side (approx.)
-CONFIGS = {                                                    # exit plans measured side by side
-    "A": {"tp": 1.5, "sl": 0.30, "hold": 900, "label": "chốt +50% · cắt -30% · tối đa 15 phút"},
-    "B": {"tp": 2.0, "sl": 0.40, "hold": 1800, "label": "chốt x2 · cắt -40% · tối đa 30 phút"},
-    "C": {"arm": 1.3, "trail": 0.25, "sl": 0.35, "hold": 3600, "label": "trailing: từ +30% bám đỉnh -25% · cắt -35% · 60 phút"},
-    "D": {"tp": 3.0, "sl": 0.50, "hold": 3600, "label": "chốt x3 · cắt -50% · tối đa 60 phút"},
+EXT_EVERY_S, EXT_STALE_S, MAX_HOLD_S, DEAD_S = 15, 1800, 72 * 3600, 1800
+CONFIGS = {                                                    # exit plans; A, C, D only close positions opened earlier
+    "E": {"scale": True, "sl": 0.35, "first": 2.0, "part1": 0.5, "second": 5.0, "part2": 0.25, "trail": 0.40,
+          "label": "bán dần: cắt -35% · x2 bán 50% · x5 bán 25% · còn lại trailing -40% từ đỉnh, theo cả sau tốt nghiệp"},
+    "B": {"tp": 2.0, "sl": 0.40, "hold": 1800, "label": "so sánh: chốt x2 · cắt -40% · tối đa 30 phút"},
+    "A": {"tp": 1.5, "sl": 0.30, "hold": 900, "label": "(cũ) chốt +50% · cắt -30% · 15 phút"},
+    "C": {"arm": 1.3, "trail": 0.25, "sl": 0.35, "hold": 3600, "label": "(cũ) trailing từ +30% bám đỉnh -25% · 60 phút"},
+    "D": {"tp": 3.0, "sl": 0.50, "hold": 3600, "label": "(cũ) chốt x3 · cắt -50% · 60 phút"},
 }
+OPEN_PLANS = ("E", "B")
 
 
 # ---------------------------------------------------------------------------------------------------------- score
@@ -55,8 +65,6 @@ def features(c, book, now: float) -> dict:
 
 def gates(f: dict) -> list[str]:
     out = []
-    if f["dev_sold"]:
-        out.append("dev đã bán")
     if f["dev_share"] > 0.10:
         out.append(f"dev giữ {f['dev_share']:.0%}")
     if f["bundle_share"] > 0.20:
@@ -80,6 +88,8 @@ def score(f: dict) -> tuple[int, list[str]]:
         why.append(f"bán {f['sell_ratio']:.0%} lượng mua")
     if f["w_groups"]:
         why.insert(0, f"{f['w_groups']} nhóm ví theo dõi ({f['w_verified_independent']} độc lập đã xác minh)")
+    if f.get("dev_sold"):
+        why.append("⚠ dev đã bán")
     return int(round(mom + buy + wat)), why
 
 
@@ -111,87 +121,160 @@ def sol_for(tokens: float, vsol: int, vtok: int) -> float:
     return vsol * tokens / (vtok + tokens) / 1e9 * (1 - FEE)
 
 
+class _Gone:
+    """A coin seen for the last time: its last curve state, flagged as having left."""
+    def __init__(self, c):
+        self.vs, self.migrated = c.vs, True
+
+
+def _jup(mints: list[str]) -> dict[str, float]:
+    out = {}
+    for i in range(0, len(mints), 50):
+        req = urllib.request.Request("https://lite-api.jup.ag/price/v3?ids=" + ",".join(mints[i:i + 50]),
+                                     headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
+        d = json.loads(urllib.request.urlopen(req, timeout=20).read()) or {}
+        out.update({m: float(v["usdPrice"]) for m, v in d.items() if isinstance(v, dict) and v.get("usdPrice")})
+    return out
+
+
 class PaperBot:
-    def __init__(self, store, now):
-        self.s, self.now = store, now
+    """Paper positions. `m` = the position's multiple: what selling ALL of it now would give back / its cost."""
+
+    def __init__(self, store, now, sol_usd=lambda: None, prices=_jup):
+        self.s, self.now, self.sol_usd, self.prices = store, now, sol_usd, prices
         self.pos: dict[str, list[dict]] = {}                    # mint -> open / pending positions
+        self.px: dict[str, tuple[float, float]] = {}            # mint -> (USD price, time) for positions off the curve
+        self.stat = {"price_calls": 0, "price_error": None}
         for p in store.q("SELECT * FROM nc_paper WHERE status IN ('pending', 'open')"):
             self.pos.setdefault(p["mint"], []).append(p)
 
+    # -- opening
     def open(self, db, c, t: float, s: int, minute: float) -> None:
-        for name in CONFIGS:
-            cur = db.execute("INSERT INTO nc_paper (mint, symbol, cfg, signal_t, due_t, score, minute, size_sol, status) VALUES (?,?,?,?,?,?,?,?,?)",
-                             (c.mint, c.row.get("symbol"), name, t, t + LATENCY_S, s, minute, SIZE_SOL, "pending"))
-            self.pos.setdefault(c.mint, []).append({"id": cur.lastrowid, "mint": c.mint, "cfg": name, "due_t": t + LATENCY_S,
-                                                   "status": "pending", "signal_t": t, "size_sol": SIZE_SOL, "peak": 1.0})
+        px = self.sol_usd()
+        size = round(PAPER_USD / px, 6) if px else SIZE_SOL
+        for name in OPEN_PLANS:
+            cur = db.execute("INSERT INTO nc_paper (mint, symbol, cfg, signal_t, due_t, score, minute, size_sol, status, sold, got_sol, "
+                             "stage, mode) VALUES (?,?,?,?,?,?,?,?,?,0,0,0,'curve')",
+                             (c.mint, c.row.get("symbol"), name, t, t + LATENCY_S, s, minute, size, "pending"))
+            self.pos.setdefault(c.mint, []).append({"id": cur.lastrowid, "mint": c.mint, "cfg": name, "due_t": t + LATENCY_S, "status": "pending",
+                                                   "signal_t": t, "size_sol": size, "peak": 1.0, "sold": 0.0, "got_sol": 0.0, "stage": 0,
+                                                   "mode": "curve"})
 
     def _set(self, db, p, **kw):
         p.update(kw)
         db.execute(f"UPDATE nc_paper SET {', '.join(k + '=?' for k in kw)} WHERE id=?", (*kw.values(), p["id"]))
 
+    # -- marks: on the curve (every trade) and off it (Jupiter USD price)
     def on_trade(self, db, mint: str, t: float, vsol, vtok) -> None:
         for p in self.pos.get(mint) or []:
-            self._mark(db, p, t, vsol, vtok)
+            if p.get("mode", "curve") != "curve":
+                continue
+            if p["status"] == "pending":
+                if t >= p["due_t"]:
+                    tok = tokens_for(p["size_sol"], vsol, vtok)
+                    self._set(db, p, status="open", entry_t=t, tokens=tok, entry_price=P.price_sol(vsol, vtok), peak=1.0, last_t=t)
+                continue
+            if p["status"] == "open":
+                self._step(db, p, t, sol_for(p["tokens"], vsol, vtok) / p["size_sol"])
         self._drop(mint)
 
-    def _mark(self, db, p, t, vsol, vtok, force: str | None = None) -> None:
-        if not vsol or not vtok:
-            return
-        if p["status"] == "pending":
-            if t < p["due_t"] and not force:
-                return
-            if force:                                          # the coin ended before the order could be filled
-                self._set(db, p, status="closed", reason="không khớp: " + force, ratio=None, exit_t=t)
-                return
-            tok = tokens_for(p["size_sol"], vsol, vtok)
-            self._set(db, p, status="open", entry_t=t, tokens=tok, entry_price=P.price_sol(vsol, vtok), peak=1.0)
-            return
-        if p["status"] != "open":
-            return
+    def _ext_m(self, p) -> float | None:
+        px, sol = self.px.get(p["mint"]), self.sol_usd()
+        if not px or not sol or self.now() - px[1] > 120:
+            return None
+        return p["tokens"] / 10 ** P.TOKEN_DEC * px[0] / sol * (1 - FEE) / p["size_sol"]
+
+    def _step(self, db, p, t: float, m: float, force: str | None = None) -> None:
+        """One mark at multiple m: the plan's sells, then the close when nothing is left."""
         cfg = CONFIGS[p["cfg"]]
-        ratio = sol_for(p["tokens"], vsol, vtok) / p["size_sol"]
-        peak = max(p.get("peak") or 1.0, ratio)
-        reason = force
-        if not reason and cfg.get("tp") and ratio >= cfg["tp"]:
-            reason = f"chốt lời x{cfg['tp']}"
-        elif not reason and ratio <= 1 - cfg["sl"]:
-            reason = f"cắt lỗ -{cfg['sl']:.0%}"
-        elif not reason and cfg.get("arm") and peak >= cfg["arm"] and ratio <= peak * (1 - cfg["trail"]):
-            reason = f"trailing -{cfg['trail']:.0%} từ đỉnh x{peak:.2f}"
-        elif not reason and t - p["entry_t"] >= cfg["hold"]:
-            reason = f"hết {cfg['hold'] // 60} phút"
+        peak = max(p.get("peak") or 1.0, m)
+        p["peak"], p["last_m"], p["last_t"] = peak, m, t
+        sold, got, stage = p.get("sold") or 0.0, p.get("got_sol") or 0.0, p.get("stage") or 0
+        size, reason = p["size_sol"], force
+        if cfg.get("scale"):
+            if not reason and stage == 0 and m <= 1 - cfg["sl"]:
+                reason = f"cắt lỗ -{cfg['sl']:.0%}"
+            if not reason and stage == 0 and m >= cfg["first"]:
+                got, sold, stage = got + cfg["part1"] * m * size, sold + cfg["part1"], 1
+                self._set(db, p, sold=sold, got_sol=round(got, 9), stage=stage, peak=round(peak, 4))
+            if not reason and stage == 1 and m >= cfg["second"]:
+                got, sold, stage = got + cfg["part2"] * m * size, sold + cfg["part2"], 2
+                self._set(db, p, sold=sold, got_sol=round(got, 9), stage=stage, peak=round(peak, 4))
+            if not reason and stage >= 1 and m <= peak * (1 - cfg["trail"]):
+                reason = f"trailing -{cfg['trail']:.0%} từ đỉnh x{peak:.2f}"
+            if not reason and p.get("entry_t") and t - p["entry_t"] >= MAX_HOLD_S:
+                reason = "hết 72 giờ"
+        else:
+            if not reason and cfg.get("tp") and m >= cfg["tp"]:
+                reason = f"chốt lời x{cfg['tp']}"
+            elif not reason and m <= 1 - cfg["sl"]:
+                reason = f"cắt lỗ -{cfg['sl']:.0%}"
+            elif not reason and cfg.get("arm") and peak >= cfg["arm"] and m <= peak * (1 - cfg["trail"]):
+                reason = f"trailing -{cfg['trail']:.0%} từ đỉnh x{peak:.2f}"
+            elif not reason and t - p["entry_t"] >= cfg["hold"]:
+                reason = f"hết {cfg['hold'] // 60} phút"
         if reason:
-            self._set(db, p, status="closed", exit_t=t, ratio=round(ratio, 4), exit_sol=round(ratio * p["size_sol"], 6), reason=reason, peak=round(peak, 4))
-        elif peak != p.get("peak"):
-            p["peak"] = peak                                   # kept in memory; written at the close
+            got += (1 - sold) * m * size
+            self._set(db, p, status="closed", exit_t=t, ratio=round(got / size, 4), exit_sol=round(got, 9), reason=reason,
+                      peak=round(peak, 4), sold=1.0, got_sol=round(got, 9), stage=stage)
 
     def tick(self, db, coins: dict, now: float) -> None:
-        """Time stops on quiet coins, and positions of coins that left the window / the curve."""
+        """Quiet coins, coins that left the curve / the window, and positions followed by price."""
         for mint in list(self.pos):
-            c = coins.get(mint)
-            vs = c.vs if c is not None else None
-            for p in self.pos[mint]:
-                if c is None:
-                    self._close_dead(db, p, now, "coin hết cửa sổ theo dõi")
-                elif c.migrated and vs:
-                    self._mark(db, p, now, *vs, force="coin rời curve (tốt nghiệp)")
-                elif vs:
-                    self._mark(db, p, now, *vs)
-            self._drop(mint)
+            self._tick_mint(db, mint, coins.get(mint), now)
 
-    def _close_dead(self, db, p, now, why):
-        if p["status"] == "pending":
-            self._set(db, p, status="closed", reason="không khớp: " + why, ratio=None, exit_t=now)
-        elif p["status"] == "open":                            # no curve state left: valued at its last mark
-            self._set(db, p, status="closed", reason=why, exit_t=now, ratio=p.get("ratio"), exit_sol=None)
+    def _tick_mint(self, db, mint: str, c, now: float) -> None:
+        for p in self.pos.get(mint) or []:
+            if p["status"] == "pending":
+                if c is None or c.migrated:
+                    self._set(db, p, status="closed", reason="không khớp: coin rời curve / hết cửa sổ", ratio=None, exit_t=now)
+                continue
+            if p.get("mode", "curve") == "curve":
+                left = c is None or c.migrated
+                if not left:
+                    if (CONFIGS[p["cfg"]].get("scale") and (p.get("stage") or 0) == 0 and p.get("last_t")
+                            and now - p["last_t"] >= DEAD_S and c.vs):
+                        self._step(db, p, now, sol_for(p["tokens"], *c.vs) / p["size_sol"], force="không còn giao dịch 30 phút")
+                    elif not CONFIGS[p["cfg"]].get("scale") and c.vs and now - p["entry_t"] >= CONFIGS[p["cfg"]].get("hold", 1e12):
+                        self._step(db, p, now, sol_for(p["tokens"], *c.vs) / p["size_sol"])
+                    continue
+                m = sol_for(p["tokens"], *c.vs) / p["size_sol"] if c is not None and c.vs else p.get("last_m")
+                if CONFIGS[p["cfg"]].get("scale"):           # E keeps riding: followed by the USD price from now on
+                    self._set(db, p, mode="ext", last_t=now)
+                    p["last_m"] = m
+                else:
+                    self._step(db, p, now, m or 0.0, force="coin rời curve / hết cửa sổ 120 phút")
+            else:                                            # off the curve: Jupiter price
+                m = self._ext_m(p)
+                if m is not None:
+                    self._step(db, p, now, m)
+                elif now - (p.get("last_t") or now) >= EXT_STALE_S:
+                    self._step(db, p, now, p.get("last_m") or 0.0, force="không có giá 30 phút (ghi theo giá cuối)")
+        self._drop(mint)
+
+    def ext_mints(self) -> list[str]:
+        return sorted({m for m, ps in self.pos.items() for p in ps if p.get("mode") == "ext" and p["status"] == "open"})
+
+    def run_prices(self, stop: threading.Event) -> None:
+        """Side thread: USD prices of the tokens followed off the curve (never in the stream thread)."""
+        while not stop.is_set():
+            ms = self.ext_mints()
+            if ms:
+                try:
+                    got = self.prices(ms)
+                    self.stat["price_calls"] += 1
+                    t = time.time()
+                    for k, v in got.items():
+                        self.px[k] = (v, t)
+                    self.stat["price_error"] = None
+                except Exception as e:                           # retried next round, shown on /healthz
+                    self.stat["price_error"] = f"{type(e).__name__}: {str(e)[:80]}"
+            stop.wait(EXT_EVERY_S)
 
     def close_coin(self, db, c, now: float) -> None:
-        for p in self.pos.get(c.mint) or []:
-            if c.vs:
-                self._mark(db, p, now, *c.vs, force="hết cửa sổ 120 phút")
-            else:
-                self._close_dead(db, p, now, "hết cửa sổ 120 phút")
-        self._drop(c.mint)
+        """This coin leaves the engine (120-minute window): E moves to the price feed, the other plans close."""
+        if c.mint in self.pos:
+            self._tick_mint(db, c.mint, _Gone(c), now)
 
     def _drop(self, mint):
         ps = [p for p in self.pos.get(mint) or [] if p["status"] in ("pending", "open")]
@@ -204,15 +287,17 @@ class PaperBot:
 def report(store, since: float = 0) -> dict:
     """Per exit plan: trades, wins, net result after fees / impact / latency, and by score band."""
     rows = store.q("SELECT * FROM nc_paper WHERE signal_t >= ?", (since,))
-    out = {"configs": {}, "size_sol": SIZE_SOL, "latency_s": LATENCY_S, "fee": FEE, "score_min": SCORE_MIN,
+    out = {"configs": {}, "size_sol": SIZE_SOL, "paper_usd": PAPER_USD, "latency_s": LATENCY_S, "fee": FEE, "score_min": SCORE_MIN,
            "signals": len({r["mint"] for r in rows}), "since": since}
     for name, cfg in CONFIGS.items():
         rs = [r for r in rows if r["cfg"] == name]
+        if not rs and name not in OPEN_PLANS:
+            continue
         done = [r for r in rs if r["status"] == "closed" and r["ratio"] is not None]
         nets = [r["ratio"] - 1 for r in done]
         eq, peak, dd = 0.0, 0.0, 0.0
         for r in sorted(done, key=lambda r: r["exit_t"] or 0):
-            eq += (r["ratio"] - 1) * r["size_sol"]
+            eq += (r["ratio"] - 1) * (r["size_sol"] or 0)
             peak = max(peak, eq)
             dd = min(dd, eq - peak)
         bands = {}
@@ -223,10 +308,12 @@ def report(store, since: float = 0) -> dict:
                                 "unfilled": sum(1 for r in rs if r["status"] == "closed" and r["ratio"] is None),
                                 "win": round(sum(x > 0 for x in nets) / len(nets), 3) if nets else None,
                                 "avg": round(st.mean(nets), 4) if nets else None, "median": round(st.median(nets), 4) if nets else None,
-                                "pnl_sol": round(sum(x * SIZE_SOL for x in nets), 4), "max_dd_sol": round(dd, 4),
+                                "pnl_sol": round(sum((r["ratio"] - 1) * (r["size_sol"] or 0) for r in done), 4), "max_dd_sol": round(dd, 4),
+                                "riding": sum(1 for r in rs if r["status"] == "open" and r.get("mode") == "ext"),
+                                "partial": sum(1 for r in rs if r["status"] == "open" and (r.get("stage") or 0) > 0),
                                 "best": round(max(nets), 3) if nets else None, "worst": round(min(nets), 3) if nets else None,
                                 "top3_share": round(sum(sorted((x for x in nets if x > 0), reverse=True)[:3]) / sum(x for x in nets if x > 0), 3)
                                 if any(x > 0 for x in nets) else None, "by_score": bands}
-    out["recent"] = store.q("SELECT mint, symbol, cfg, score, minute, signal_t, entry_t, exit_t, ratio, reason, status FROM nc_paper "
-                            "ORDER BY id DESC LIMIT 60")
+    out["recent"] = store.q("SELECT mint, symbol, cfg, score, minute, signal_t, entry_t, exit_t, ratio, reason, status, stage, sold, got_sol, "
+                            "size_sol, mode, peak FROM nc_paper ORDER BY id DESC LIMIT 60")
     return out

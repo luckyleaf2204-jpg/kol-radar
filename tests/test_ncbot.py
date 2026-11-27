@@ -26,7 +26,7 @@ def test_curve_math_charges_fee_and_price_impact_both_ways():
 def test_gates_exclude_bundles_dev_sales_and_concentration():
     f = {"dev_sold": False, "dev_share": 0.02, "bundle_share": 0.05, "top10_share": 0.3, "sell_ratio": 0.4, "buyers": 40}
     assert B.gates(f) == []
-    assert B.gates({**f, "dev_sold": True}) == ["dev đã bán"]
+    assert B.gates({**f, "dev_sold": True}) == []                         # shown as a warning, no longer a gate (replay)
     assert B.gates({**f, "bundle_share": 0.35})[0].startswith("bundle")
     assert B.gates({**f, "top10_share": 0.6})[0].startswith("10 ví lớn")
     assert B.gates({**f, "buyers": 4})[0].startswith("mới 4")
@@ -39,43 +39,82 @@ def test_score_rewards_curve_momentum_buyers_and_independent_watched_groups():
     assert B.score({**f, "sol_per_min": 0.4, "buyers_per_min": 1.5, "sell_ratio": 0.9})[0] == 6
 
 
-def test_a_strong_coin_gets_scored_and_paper_bought_after_the_latency(tmp_path, monkeypatch):
-    now = [T0 + 5]
+def _strong(tmp_path, monkeypatch, now):
+    monkeypatch.setattr(B, "SCORE_MIN", 55)
     st, e = eng(tmp_path)
     e.now = lambda: now[0]
+    e.sol_usd = 250.0
     e.put("c", 100, logs(create()), T0 + 1)
     vs, vt = 30_000_000_000, 1_073_000_000_000_000
     for i in range(40):                                                  # 40 buyers in the first minute, the curve fills
         vs += 400_000_000
         vt -= 12_000_000_000_000
-        e.put(f"b{i}", 101 + i, logs(trade(W[i % 7] if i < 7 else addr(i), 0.4, 12_000_000,
-                                           ts=T0 + 1 + i, vsol=vs, vtok=vt)), T0 + 2 + i)
+        e.put(f"b{i}", 101 + i, logs(trade(W[i % 7] if i < 7 else addr(i), 0.4, 12_000_000, ts=T0 + 1 + i, vsol=vs, vtok=vt)), T0 + 2 + i)
     e.step(drain(e))
     now[0] = T0 + 61
     e.step([])
+    return st, e, vs, vt
+
+
+def test_a_strong_coin_gets_scored_and_paper_bought_after_the_latency(tmp_path, monkeypatch):
+    now = [T0 + 5]
+    st, e, vs, vt = _strong(tmp_path, monkeypatch, now)
     sc = st.q("SELECT * FROM nc_score WHERE mint=?", (MINT,))
     assert [r["chk"] for r in sc] == [60] and json.loads(sc[0]["features"])["buyers"] >= 10
-    sig = st.q("SELECT evidence FROM nc_signal WHERE mint=? AND kind='SCORE'", (MINT,))
-    assert sig and json.loads(sig[0]["evidence"])["score"] >= B.SCORE_MIN
+    assert json.loads(st.q("SELECT evidence FROM nc_signal WHERE mint=? AND kind='SCORE'", (MINT,))[0]["evidence"])["score"] >= 55
     pos = st.q("SELECT * FROM nc_paper WHERE mint=?", (MINT,))
-    assert {p["cfg"] for p in pos} == set(B.CONFIGS) and {p["status"] for p in pos} == {"pending"}
-    # a trade before the latency is over does not fill; the first one after it does, at its curve state
-    e.put("x1", 300, logs(trade(W[0], 0.2, 5_000_000, ts=T0 + 63, vsol=vs, vtok=vt)), T0 + 63)
+    assert {p["cfg"] for p in pos} == set(B.OPEN_PLANS) and {p["status"] for p in pos} == {"pending"}
+    assert abs(pos[0]["size_sol"] - 7.5 / 250) < 1e-9                    # ~7.5 USD in SOL at the entry
+    e.put("x1", 300, logs(trade(W[0], 0.2, 5_000_000, ts=T0 + 63, vsol=vs, vtok=vt)), T0 + 63)   # before the latency: no fill
     e.step(drain(e))
     assert {p["status"] for p in st.q("SELECT status FROM nc_paper")} == {"pending"}
     e.put("x2", 301, logs(trade(W[1], 0.2, 5_000_000, ts=T0 + 75, vsol=vs, vtok=vt)), T0 + 75)
     e.step(drain(e))
     assert {p["status"] for p in st.q("SELECT status FROM nc_paper")} == {"open"}
-    # the price triples: plans with a take-profit at x1.5 / x2 / x3 close; the stops do not
-    e.put("x3", 302, logs(trade(W[2], 5.0, 1_000_000, ts=T0 + 90, vsol=vs * 2, vtok=vt // 2)), T0 + 90)
+    e.put("x3", 302, logs(trade(W[2], 5.0, 1_000_000, ts=T0 + 90, vsol=vs * 2, vtok=vt // 2)), T0 + 90)   # ~x4
     e.step(drain(e))
-    done = {p["cfg"]: p for p in st.q("SELECT * FROM nc_paper WHERE status='closed'")}
-    assert {"A", "B"} <= set(done) and done["A"]["ratio"] > 1.5 and done["A"]["reason"].startswith("chốt lời")
+    b = st.q("SELECT * FROM nc_paper WHERE cfg='B'")[0]
+    assert b["status"] == "closed" and b["reason"].startswith("chốt lời") and b["ratio"] > 2
+    ep = st.q("SELECT * FROM nc_paper WHERE cfg='E'")[0]
+    assert ep["status"] == "open" and ep["stage"] == 1 and ep["sold"] == 0.5 and ep["got_sol"] > ep["size_sol"]   # stake back
     rep = B.report(st)
-    assert rep["configs"]["A"]["closed"] == 1 and rep["configs"]["A"]["pnl_sol"] > 0
+    assert rep["configs"]["B"]["closed"] == 1 and rep["configs"]["B"]["pnl_sol"] > 0 and rep["configs"]["E"]["partial"] == 1
 
 
-def test_a_dev_sale_keeps_a_coin_out_of_the_score(tmp_path):
+def test_scale_out_rides_past_graduation_on_the_price_feed_and_trails(tmp_path, monkeypatch):
+    now = [T0 + 5]
+    st, e, vs, vt = _strong(tmp_path, monkeypatch, now)
+    e.put("x2", 301, logs(trade(W[1], 0.2, 5_000_000, ts=T0 + 75, vsol=vs, vtok=vt)), T0 + 75)
+    e.step(drain(e))
+    ep = next(p for p in e.bot.pos[MINT] if p["cfg"] == "E")
+    usd_at_entry = ep["entry_price"] * 250                              # token price in USD at the fill
+    e.coins[MINT].migrated = True                                        # graduates: leaves the curve
+    now[0] = T0 + 100
+    e.step([])
+    assert ep["mode"] == "ext" and ep["status"] == "open" and e.bot.ext_mints() == [MINT]
+    for mult, expect_stage in ((3.0, 1), (12.0, 2), (20.0, 2)):            # x3 -> half sold; x12 -> 25 % more; rides to x20
+        e.bot.px[MINT] = (usd_at_entry * mult, e.now())
+        now[0] += 60
+        e.step([])
+        assert ep["stage"] == expect_stage and ep["status"] == "open"
+    e.bot.px[MINT] = (usd_at_entry * 11.0, e.now())                      # -45 % from the x20 peak: trailing stop
+    now[0] += 60
+    e.step([])
+    r = st.q("SELECT * FROM nc_paper WHERE cfg='E'")[0]
+    assert r["status"] == "closed" and r["reason"].startswith("trailing") and r["ratio"] > 5   # 0.5*3 + 0.25*12 + 0.25*11 (less fees)
+
+
+def test_scale_out_stop_loss_before_x2(tmp_path, monkeypatch):
+    now = [T0 + 5]
+    st, e, vs, vt = _strong(tmp_path, monkeypatch, now)
+    e.put("x2", 301, logs(trade(W[1], 0.2, 5_000_000, ts=T0 + 75, vsol=vs, vtok=vt)), T0 + 75)
+    e.put("x3", 302, logs(trade(W[2], 5.0, 1_000_000, buy=False, ts=T0 + 90, vsol=int(vs * 0.75), vtok=int(vt / 0.75))), T0 + 90)
+    e.step(drain(e))
+    r = st.q("SELECT * FROM nc_paper WHERE cfg='E'")[0]
+    assert r["status"] == "closed" and r["reason"] == "cắt lỗ -35%" and r["ratio"] < 0.65
+
+
+def test_a_dev_sale_is_shown_but_no_longer_excludes(tmp_path):
     now = [T0 + 5]
     st, e = eng(tmp_path)
     e.now = lambda: now[0]
@@ -87,6 +126,5 @@ def test_a_dev_sale_keeps_a_coin_out_of_the_score(tmp_path):
     e.step(drain(e))
     now[0] = T0 + 61
     e.step([])
-    r = st.q("SELECT pass, gates FROM nc_score WHERE mint=?", (MINT,))[0]
-    assert r["pass"] == 0 and "dev đã bán" in json.loads(r["gates"])
-    assert not st.q("SELECT 1 FROM nc_paper")
+    r = st.q("SELECT pass, gates, features FROM nc_score WHERE mint=?", (MINT,))[0]
+    assert "dev đã bán" not in json.loads(r["gates"]) and json.loads(r["features"])["dev_sold"] is True

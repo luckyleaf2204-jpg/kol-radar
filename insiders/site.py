@@ -714,6 +714,7 @@ def open_newcoins(sdir: Path, on: bool):
     stream = N.Stream(eng)
     stop = threading.Event()
     threading.Thread(target=eng.run_forever, args=(stop,), daemon=True, name="nc-engine").start()
+    threading.Thread(target=eng.bot.run_prices, args=(stop,), daemon=True, name="paper-prices").start()   # paper only
     threading.Thread(target=stream.run_forever, args=(stop,), daemon=True, name="nc-stream").start()
     print(f"[insiders] New Coins LIVE: stream {stream.stat['provider']} websocket", flush=True)
     return eng, stream

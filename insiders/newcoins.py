@@ -232,7 +232,7 @@ class Engine:
         self.sol_usd, self.sol_usd_ts = None, 0.0               # SOL price in USD (Jupiter, free), for display only
         self.late: dict[str, dict] = {}                        # closed coins (120 min .. 24 h): price only, for the snapshots
         from insiders.ncbot import PaperBot
-        self.bot = PaperBot(store, now)                         # PAPER only: nothing is signed or sent
+        self.bot = PaperBot(store, now, sol_usd=lambda: self.sol_usd)   # PAPER only: nothing is signed or sent
         self.recover()
 
     # -- restart: coins younger than the window come back with their trades (no double count, keys rebuilt)
@@ -582,7 +582,7 @@ class Engine:
             return round(v[min(len(v) - 1, int(len(v) * p))], 2) if v else None
         day = self.now() - 86400
         q1 = lambda sql, a=(): self.s.q(sql, a)[0]["n"]          # noqa: E731
-        return {**self.stat, "sol_usd": self.sol_usd, "active_coins": len(self.coins), "late_coins": len(self.late), "queue": self.q.qsize(), "smart_watchlist": len(self.book.smart), "paper_open": sum(len(v) for v in self.bot.pos.values()),
+        return {**self.stat, "sol_usd": self.sol_usd, "active_coins": len(self.coins), "late_coins": len(self.late), "queue": self.q.qsize(), "smart_watchlist": len(self.book.smart), "paper_open": sum(len(v) for v in self.bot.pos.values()), "paper_prices": self.bot.stat,
                 "smart_v2": self.book.v2_counts(),
                 "discovery_latency_s": {"p50": pct(self.disc_lat, .5), "p90": pct(self.disc_lat, .9)},
                 "signal_latency_s": {"p50": pct(self.sig_lat, .5), "p90": pct(self.sig_lat, .9)},
