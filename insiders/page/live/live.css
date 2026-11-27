@@ -205,3 +205,15 @@ input[type=search] { width: 100%; }
 .sline { font-size: 12px; color: var(--acc); margin-top: 2px; }
 .scb { display: inline-block; font: 800 10px var(--mono); letter-spacing: .05em; color: #06080b; background: var(--acc); padding: 2px 6px; border-radius: 6px; }
 .up { color: var(--green); } .dn { color: var(--red); }
+/* bot tables on a phone: scroll sideways instead of cutting columns */
+.hscroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.botcfg { min-width: 560px; }
+@media (max-width: 760px) { .side .bt th:nth-child(4), .side .bt td:nth-child(4) { display: table-cell; } .botcfg td .why { max-width: 220px; } }
+.side { overflow-x: hidden; } .side .sub, .side .note, .side .why { overflow-wrap: anywhere; }
+/* phone header: logo · LIVE · menu on one row, the three tabs on their own full-width row (no page wider than the screen) */
+@media (max-width: 760px) {
+  .hd { flex-wrap: wrap; gap: 8px 10px; padding: 10px 12px; }
+  .hd .tabs { order: 5; width: 100%; }
+  .hd .tabs button { flex: 1; padding: 8px 4px; }
+  .hd .live { padding: 4px 8px; font-size: 11px; }
+}

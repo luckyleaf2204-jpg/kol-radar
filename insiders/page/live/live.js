@@ -471,9 +471,9 @@ async function showBot(hours) {
     <div class="sub">Không ký, không gửi giao dịch. Mỗi coin đạt <b>ĐIỂM ≥ ${r.score_min}</b> được "mua" khoảng $${fmt(r.paper_usd, 1)} ở giá thật <b>${r.latency_s} giây sau</b> tín hiệu, trừ phí ${fmt(r.fee * 100, 2)}% mỗi chiều và trượt giá theo curve. Cách bán chính là <b>E (bán dần)</b>; B chạy song song để so sánh.</div>
     <div class="chips" style="margin:8px 0">${[6, 24, 72, 168].map((h) => `<button data-h="${h}" class="${h === hours ? "on" : ""}">${h < 48 ? h + " giờ" : h / 24 + " ngày"}</button>`).join("")}</div>
     <div class="why">${r.signals} coin có tín hiệu ĐIỂM trong khoảng này.</div>
-    <table class="bt"><thead><tr><th>Cách bán</th><th class="r">Lệnh xong</th><th class="r">Thắng</th><th class="r">TB mỗi lệnh</th><th class="r">Lãi / lỗ</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="hscroll"><table class="bt botcfg"><thead><tr><th>Cách bán</th><th class="r">Lệnh xong</th><th class="r">Thắng</th><th class="r">TB mỗi lệnh</th><th class="r">Lãi / lỗ</th></tr></thead><tbody>${rows}</tbody></table></div>
     <div class="note">Cửa để chạy tiền thật: ≥ 200 lệnh, lãi trung bình mỗi lệnh dương, không phụ thuộc 1–2 lệnh lớn (xem cột trung vị), sụt vốn trong giới hạn.</div>
-    <h3>Lệnh gần nhất</h3><table class="bt"><tbody>${rec || "<tr><td class='why'>Chưa có lệnh nào.</td></tr>"}</tbody></table>
+    <h3>Lệnh gần nhất</h3><div class="hscroll"><table class="bt"><tbody>${rec || "<tr><td class='why'>Chưa có lệnh nào.</td></tr>"}</tbody></table></div>
     ${liveBox(lb)}`;
   $("#cx").onclick = closeSide;
   const sw = $("#lbsw");
@@ -503,7 +503,7 @@ function liveBox(lb) {
     ${rows ? `<table class="bt"><tbody>${rows}</tbody></table>` : ""}`;
 }
 $("#botm").onclick = (e) => { e.preventDefault(); showBot(); };
-$$("#tabs button").forEach((b) => b.onclick = () => setView(b.dataset.view));
+$$("#tabs button").forEach((b) => b.onclick = () => (b.dataset.view === "bot" ? showBot() : setView(b.dataset.view)));   // BOT opens its panel
 setView(location.hash === "#wallets" ? "wallets" : "coins");
 setInterval(() => { if (S.view === "wallets") loadWallets(); }, 60000);
 tick().then(() => { const h = location.hash.slice(1); if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(h)) openCoin(h); });
