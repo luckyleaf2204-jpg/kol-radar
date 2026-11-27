@@ -298,3 +298,56 @@ def test_plan_f_skips_coins_out_of_the_band_or_already_quiet(tmp_path):
     now2[0] = T0 + 46
     e2.step([])
     assert not st2.q("SELECT 1 FROM nc_paper WHERE cfg='F'")
+
+
+def test_plan_m_needs_its_own_x_and_mc_5_to_7k_then_sells_half_at_x2(tmp_path):
+    now = [T0 + 2]
+    st, e = eng(tmp_path)
+    e.now = lambda: now[0]
+    e.sol_usd = 100.0                                                    # MC 60 SOL = $6K
+    e.put("c", 100, logs(create()), T0 + 1)
+    k = 30_000_000_000 * 1_073_000_000_000_000
+    vs = int((60 / 1e9 * k / 1e6 * 1e9) ** 0.5)                         # curve state at price 60 SOL / 1e9 tokens
+    e.put("b1", 101, logs(trade(W[0], 1.0, 1, ts=T0 + 20, vsol=vs, vtok=k // vs)), T0 + 21)
+    now[0] = T0 + 22
+    e.step(drain(e))
+    m = st.q("SELECT * FROM nc_paper WHERE cfg='M'")
+    assert len(m) == 1 and m[0]["status"] == "wait" and "MC $6" in m[0]["note"]
+    e.bot.xcheck.res[MINT] = {"kind": "profile", "ok": True, "why": "có X @fox"}
+    e.step([])
+    assert st.q("SELECT status FROM nc_paper WHERE cfg='M'")[0]["status"] == "pending"
+    e.put("b2", 102, logs(trade(W[1], 0.1, 1, ts=T0 + 30, vsol=vs, vtok=k // vs)), T0 + 30)
+    now[0] = T0 + 30
+    e.step(drain(e))
+    assert st.q("SELECT status FROM nc_paper WHERE cfg='M'")[0]["status"] == "open"
+    vs2 = int(vs * 1.5)                                                  # price x2.25
+    e.put("b3", 103, logs(trade(W[2], 5.0, 1, ts=T0 + 40, vsol=vs2, vtok=k // vs2)), T0 + 40)
+    now[0] = T0 + 40
+    e.step(drain(e))
+    p = st.q("SELECT * FROM nc_paper WHERE cfg='M'")[0]
+    assert p["status"] == "open" and p["stage"] == 1 and p["sold"] == 0.5
+
+
+def test_plan_m_skips_without_own_x_and_coins_that_went_higher(tmp_path):
+    now = [T0 + 2]
+    st, e = eng(tmp_path)
+    e.now = lambda: now[0]
+    e.sol_usd = 100.0
+    e.put("c", 100, logs(create()), T0 + 1)
+    k = 30_000_000_000 * 1_073_000_000_000_000
+    vs = int((60 / 1e9 * k / 1e6 * 1e9) ** 0.5)
+    e.put("b1", 101, logs(trade(W[0], 1.0, 1, ts=T0 + 20, vsol=vs, vtok=k // vs)), T0 + 21)
+    now[0] = T0 + 22
+    e.step(drain(e))
+    e.bot.xcheck.res[MINT] = {"kind": "tweet", "ok": False, "why": "chỉ gắn bài đăng của người khác (@x)"}
+    e.step([])
+    assert st.q("SELECT reason FROM nc_paper WHERE cfg='M'")[0]["reason"].startswith("không vào: chỉ gắn")
+    st2, e2 = eng(tmp_path / "b")
+    e2.now = lambda: now[0]
+    e2.sol_usd = 100.0
+    e2.put("c", 100, logs(create()), T0 + 1)
+    vh = int((150 / 1e9 * k / 1e6 * 1e9) ** 0.5)                        # MC $15K first, then back to $6K
+    e2.put("b1", 101, logs(trade(W[0], 3.0, 1, ts=T0 + 10, vsol=vh, vtok=k // vh)), T0 + 11)
+    e2.put("b2", 102, logs(trade(W[1], 2.0, 1, buy=False, ts=T0 + 20, vsol=vs, vtok=k // vs)), T0 + 21)
+    e2.step(drain(e2))
+    assert not st2.q("SELECT 1 FROM nc_paper WHERE cfg='M'")

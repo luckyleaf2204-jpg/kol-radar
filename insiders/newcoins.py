@@ -202,7 +202,7 @@ class SmartBook:
 class Coin:
     __slots__ = ("mint", "creator", "t0", "seen", "buyers", "smart", "keys", "first_buy", "signals", "dev_tokens", "dev_sold",
                  "create_slot", "slot_buyers", "early_buyers", "row", "dirty", "tx_buyers", "snipe5", "maxp", "minp", "last_t",
-                 "migrated", "obs", "hold", "vs", "scored", "fchk", "tr", "pb", "xs_done", "xs_n")
+                 "migrated", "obs", "hold", "vs", "scored", "fchk", "tr", "pb", "xs_done", "xs_n", "mdone")
 
     def __init__(self, row: dict):
         self.mint, self.creator, self.t0, self.row = row["mint"], row["creator"], row["t_create"], row
@@ -221,6 +221,7 @@ class Coin:
         self.tr: list = []                                      # plans X / S: the trades of the first minutes (insiders.flow)
         from insiders.flow import Pullback
         self.pb, self.xs_done, self.xs_n = Pullback(), set(), 0
+        self.mdone = False                                      # paper plan M: its one entry (or never) is decided
 
 
 class Engine:
@@ -351,6 +352,8 @@ class Engine:
                 if c.row["platform"] == "pump.fun" and len(c.tr) != c.xs_n and not set(ncbot.XS_PLANS) <= c.xs_done:
                     c.xs_n = len(c.tr)                          # plans X / S: judged on each new trade
                     ncbot.xs_eval(self, db, c)
+                if c.row["platform"] == "pump.fun" and not c.mdone:
+                    self.bot.m_look(db, c, now)                 # plan M: own X + MC $5-7K
                 if c.row["platform"] == "pump.fun" and not c.fchk and now >= c.t0 + ncbot.F_AGE_S:
                     c.fchk = True                               # plan F: one look; a coin recovered late is skipped
                     if now - c.t0 <= ncbot.F_AGE_S + 15:

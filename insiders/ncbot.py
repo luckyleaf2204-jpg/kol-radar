@@ -37,7 +37,13 @@ measures for both; the replay tools/replay_xs.py uses the same functions). When 
 funder is looked up (FundCheck, side thread, at most XS_FUND_WAIT_S): 2 of them funded by the same wallet = skipped.
 Exits as F. Paper only, never followed by the real bot.
 Plan XS (2026-11-27, from the replay): X's entry; when X did not take the coin, S's; never a second entry on one coin
-(S after X on the same coin lost 21 % in the replay). XSF = XS only when the MC is F's band ($6-10K) at the signal."""
+(S after X on the same coin lost 21 % in the replay). XSF = XS only when the MC is F's band ($6-10K) at the signal.
+
+Plan M (the owner's own way of entering, 2026-11-27 evening): the coin's OWN X account (metadata links its profile /
+community, not someone else's post; XCheck, as DD) and the MC between M_MC_LO and M_MC_HI USD ($5-7K), never above:
+a coin whose MC already went over M_PEAK_MAX is not bought later, and the entry is dropped if the MC is over $7K when
+the X check answers. Exits: stop -35 % until x2; x2 -> sell 50 %; the rest rides E's 40 % trailing stop. Replay:
+tools/replay_mx.py."""
 from __future__ import annotations
 
 import json
@@ -81,6 +87,8 @@ CONFIGS = {                                                    # exit plans; A, 
            "label": "gộp X + S: vào theo X; coin X không vào thì xét S; mỗi coin chỉ vào 1 lần (không vào sóng hai) · thoát như F"},
     "XSF": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "xs",
             "label": "như XS, chỉ khi MC lúc tín hiệu $6-10K (vùng của F) · thoát như F"},
+    "M": {"scale": True, "sl": 0.35, "first": 2.0, "part1": 0.5, "second": 1e12, "part2": 0.0, "trail": 0.40, "entry": "m",
+          "label": "X riêng của coin + MC $5-7K (không vào khi cao hơn) · cắt -35% · x2 bán 50% · còn lại trailing -40% từ đỉnh"},
     "A": {"tp": 1.5, "sl": 0.30, "hold": 900, "label": "(cũ) chốt +50% · cắt -30% · 15 phút"},
     "C": {"arm": 1.3, "trail": 0.25, "sl": 0.35, "hold": 3600, "label": "(cũ) trailing từ +30% bám đỉnh -25% · 60 phút"},
     "D": {"tp": 3.0, "sl": 0.50, "hold": 3600, "label": "(cũ) chốt x3 · cắt -50% · 60 phút"},
@@ -95,6 +103,7 @@ F_MC_LO, F_MC_HI = 6_000.0, 10_000.0
 F_LATENCY_S = float(os.environ.get("NC_F_LATENCY_S") or 3)
 XS_PLANS = ("X", "S")                                           # the rules judged per coin (insiders.flow)
 FUND_PLANS = ("X", "S", "XS", "XSF")                             # positions that wait for the funding check
+M_MC_LO, M_MC_HI, M_PEAK_MAX, M_MAX_AGE_S, M_ASK_MC = 5_000.0, 7_000.0, 10_000.0, 3600, 4_000.0
 XS_FUND_WAIT_S = 20                                             # longest wait for the funding check of the top buyers
 
 
@@ -511,6 +520,51 @@ class PaperBot:
                                                     "stage": 0, "mode": "curve"})
         self.fund.ask(key, [b for b in buys if b[1]])
 
+    def m_look(self, db, c, now: float) -> None:
+        """Plan M on each step of a young coin: the X check is asked from MC $4K; one entry when the MC is in the band."""
+        px = self.sol_usd()
+        if not px or not c.row.get("mc_sol") or now - c.t0 > M_MAX_AGE_S:
+            if now - c.t0 > M_MAX_AGE_S:
+                c.mdone = True
+            return
+        mc, peak = c.row["mc_sol"] * px, (c.maxp or 0) * P.SUPPLY * px
+        if peak > M_PEAK_MAX:
+            c.mdone = True                                     # it already went higher: never bought later
+            return
+        if mc >= M_ASK_MC:
+            self.xcheck.ask(c.mint, c.row.get("uri"), (c.row.get("symbol"), c.row.get("name")))
+        if not M_MC_LO <= mc <= M_MC_HI:
+            return
+        c.mdone = True
+        size = round(PAPER_USD / px, 6)
+        why = "đang kiểm X của coin"
+        cur = db.execute("INSERT INTO nc_paper (mint, symbol, cfg, signal_t, due_t, score, minute, size_sol, status, sold, got_sol, "
+                         "stage, mode, reason, note) VALUES (?,?,'M',?,NULL,0,?,?,'wait',0,0,0,'curve',?,?)",
+                         (c.mint, c.row.get("symbol"), now, round((now - c.t0) / 60, 2), size, why, f"MC ${mc / 1000:.1f}K"))
+        self.pos.setdefault(c.mint, []).append({"id": cur.lastrowid, "mint": c.mint, "symbol": c.row.get("symbol"), "cfg": "M",
+                                                "due_t": None, "status": "wait", "reason": why, "note": f"MC ${mc / 1000:.1f}K",
+                                                "signal_t": now, "size_sol": size, "peak": 1.0, "sold": 0.0, "got_sol": 0.0,
+                                                "stage": 0, "mode": "curve"})
+
+    def _m_wait(self, db, p, c, now: float) -> None:
+        if c is None or c.migrated:
+            self._set(db, p, status="closed", reason="không vào: coin rời curve khi đang kiểm X", ratio=None, exit_t=now)
+            return
+        x = self.xcheck.res.get(p["mint"])
+        if x is None:
+            if now - p["signal_t"] > DD_META_S:
+                self._set(db, p, status="closed", reason="không vào: không đọc được metadata / X kịp", ratio=None, exit_t=now)
+            return
+        if not x["ok"]:
+            self._set(db, p, status="closed", reason="không vào: " + x["why"], ratio=None, exit_t=now)
+            return
+        px = self.sol_usd()
+        mc = (c.row.get("mc_sol") or 0) * px if px else None
+        if mc is not None and mc > M_MC_HI:
+            self._set(db, p, status="closed", reason=f"không vào: MC đã lên ${mc / 1000:.1f}K khi kiểm X xong", ratio=None, exit_t=now)
+            return
+        self._set(db, p, status="pending", due_t=now + F_LATENCY_S, reason=None, note=f"{p.get('note') or ''} · {x['why']}")
+
     def _xs_wait(self, db, p, c, now: float) -> None:
         if c is None or c.migrated:
             self._set(db, p, status="closed", reason="không vào: coin rời curve khi đang kiểm", ratio=None, exit_t=now)
@@ -636,6 +690,8 @@ class PaperBot:
             if p["status"] == "wait":
                 if p["cfg"] in FUND_PLANS:
                     self._xs_wait(db, p, c, now)
+                elif p["cfg"] == "M":
+                    self._m_wait(db, p, c, now)
                 else:
                     self._dd(db, p, c, now)
                 continue
@@ -705,7 +761,7 @@ def report(store, since: float = 0, engine=None) -> dict:
            "signals": len({r["mint"] for r in rows}), "since": since}
     for name, cfg in CONFIGS.items():
         rs = [r for r in rows if r["cfg"] == name]
-        if not rs and name not in OPEN_PLANS + ("F",) + FUND_PLANS:
+        if not rs and name not in OPEN_PLANS + ("F", "M") + FUND_PLANS:
             continue
         done = [r for r in rs if r["status"] == "closed" and r["ratio"] is not None]
         nets = [r["ratio"] - 1 for r in done]
