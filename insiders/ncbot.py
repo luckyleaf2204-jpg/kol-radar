@@ -145,6 +145,7 @@ class PaperBot:
         self.pos: dict[str, list[dict]] = {}                    # mint -> open / pending positions
         self.px: dict[str, tuple[float, float]] = {}            # mint -> (USD price, time) for positions off the curve
         self.stat = {"price_calls": 0, "price_error": None}
+        self.live = None                                        # insiders.livebot.LiveBot when the owner turned it on
         for p in store.q("SELECT * FROM nc_paper WHERE status IN ('pending', 'open')"):
             self.pos.setdefault(p["mint"], []).append(p)
 
@@ -156,9 +157,11 @@ class PaperBot:
             cur = db.execute("INSERT INTO nc_paper (mint, symbol, cfg, signal_t, due_t, score, minute, size_sol, status, sold, got_sol, "
                              "stage, mode) VALUES (?,?,?,?,?,?,?,?,?,0,0,0,'curve')",
                              (c.mint, c.row.get("symbol"), name, t, t + LATENCY_S, s, minute, size, "pending"))
-            self.pos.setdefault(c.mint, []).append({"id": cur.lastrowid, "mint": c.mint, "cfg": name, "due_t": t + LATENCY_S, "status": "pending",
-                                                   "signal_t": t, "size_sol": size, "peak": 1.0, "sold": 0.0, "got_sol": 0.0, "stage": 0,
-                                                   "mode": "curve"})
+            p = {"id": cur.lastrowid, "mint": c.mint, "symbol": c.row.get("symbol"), "cfg": name, "due_t": t + LATENCY_S, "status": "pending",
+                 "signal_t": t, "size_sol": size, "peak": 1.0, "sold": 0.0, "got_sol": 0.0, "stage": 0, "mode": "curve"}
+            self.pos.setdefault(c.mint, []).append(p)
+            if self.live is not None:
+                self.live.paper_event("open", p)                 # the real bot buys at once (only queued here)
 
     def _set(self, db, p, **kw):
         p.update(kw)
@@ -197,9 +200,13 @@ class PaperBot:
             if not reason and stage == 0 and m >= cfg["first"]:
                 got, sold, stage = got + cfg["part1"] * m * size, sold + cfg["part1"], 1
                 self._set(db, p, sold=sold, got_sol=round(got, 9), stage=stage, peak=round(peak, 4))
+                if self.live is not None:
+                    self.live.paper_event("part", p, cfg["part1"])                       # 50 % of what is held
             if not reason and stage == 1 and m >= cfg["second"]:
                 got, sold, stage = got + cfg["part2"] * m * size, sold + cfg["part2"], 2
                 self._set(db, p, sold=sold, got_sol=round(got, 9), stage=stage, peak=round(peak, 4))
+                if self.live is not None:
+                    self.live.paper_event("part", p, cfg["part2"] / (1 - cfg["part1"]))  # 25 % of the start = 50 % of the rest
             if not reason and stage >= 1 and m <= peak * (1 - cfg["trail"]):
                 reason = f"trailing -{cfg['trail']:.0%} từ đỉnh x{peak:.2f}"
             if not reason and p.get("entry_t") and t - p["entry_t"] >= MAX_HOLD_S:
@@ -217,6 +224,8 @@ class PaperBot:
             got += (1 - sold) * m * size
             self._set(db, p, status="closed", exit_t=t, ratio=round(got / size, 4), exit_sol=round(got, 9), reason=reason,
                       peak=round(peak, 4), sold=1.0, got_sol=round(got, 9), stage=stage)
+            if self.live is not None:
+                self.live.paper_event("close", p)
 
     def tick(self, db, coins: dict, now: float) -> None:
         """Quiet coins, coins that left the curve / the window, and positions followed by price."""

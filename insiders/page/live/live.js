@@ -458,7 +458,7 @@ async function showBot(hours) {
   $("#mlist").hidden = true; S.open = null; $("#side").hidden = false;
   $("#side").innerHTML = `<button class="ghost x" id="cx">Đóng ✕</button><h2>Bot mua thử</h2><div class="sub">Đang tính…</div>`;
   $("#cx").onclick = closeSide;
-  const r = await api(`/api/nc/bot?hours=${hours}`);
+  const [r, lb] = await Promise.all([api(`/api/nc/bot?hours=${hours}`), api("/api/nc/livebot").catch(() => null)]);
   const pct = (v) => v === null || v === undefined ? "–" : `${v > 0 ? "+" : ""}${fmt(v * 100, 1)}%`;
   const rows = Object.entries(r.configs).map(([k, c]) => `<tr><td><b>${k}</b><div class="why">${esc(c.label)}</div></td>
     <td class="r">${c.closed}${c.open ? `<div class="why">${c.open} đang giữ${c.partial ? ` · ${c.partial} đã bán một phần` : ""}${c.riding ? ` · ${c.riding} sau tốt nghiệp` : ""}</div>` : ""}</td><td class="r">${c.win === null ? "–" : fmt(c.win * 100, 0) + "%"}</td>
@@ -473,10 +473,34 @@ async function showBot(hours) {
     <div class="why">${r.signals} coin có tín hiệu ĐIỂM trong khoảng này.</div>
     <table class="bt"><thead><tr><th>Cách bán</th><th class="r">Lệnh xong</th><th class="r">Thắng</th><th class="r">TB mỗi lệnh</th><th class="r">Lãi / lỗ</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="note">Cửa để chạy tiền thật: ≥ 200 lệnh, lãi trung bình mỗi lệnh dương, không phụ thuộc 1–2 lệnh lớn (xem cột trung vị), sụt vốn trong giới hạn.</div>
-    <h3>Lệnh gần nhất</h3><table class="bt"><tbody>${rec || "<tr><td class='why'>Chưa có lệnh nào.</td></tr>"}</tbody></table>`;
+    <h3>Lệnh gần nhất</h3><table class="bt"><tbody>${rec || "<tr><td class='why'>Chưa có lệnh nào.</td></tr>"}</tbody></table>
+    ${liveBox(lb)}`;
   $("#cx").onclick = closeSide;
+  const sw = $("#lbsw");
+  if (sw) sw.onclick = async () => {
+    const want = sw.dataset.on !== "1";
+    if (want && !confirm(lb.dry ? "Bật bot ở chế độ THỬ (chỉ mô phỏng, không gửi giao dịch)?" : `Bật bot TIỀN THẬT: ${lb.usd_per_buy} USD mỗi lệnh, tối đa ${lb.max_open} lệnh mở, dừng khi lỗ ${lb.daily_loss_usd} USD/ngày?`)) return;
+    const res = await fetch("/api/nc/livebot", { method: "POST", headers: { "X-Access-Code": S.code, "Content-Type": "application/json" }, body: JSON.stringify({ on: want }) });
+    const d = await res.json().catch(() => ({}));
+    toast(res.ok ? (d.on ? "Bot đã BẬT" + (d.dry ? " (chế độ thử)" : " (TIỀN THẬT)") : "Bot đã TẮT") : (d.message || "lỗi"));
+    showBot(hours);
+  };
   $$("#side .chips button").forEach((b) => b.onclick = () => showBot(Number(b.dataset.h)));
   $$("#side a[data-m]").forEach((a) => a.onclick = (ev) => { ev.preventDefault(); setView("coins"); openCoin(a.dataset.m); });
+}
+function liveBox(lb) {
+  if (!lb || lb.enabled === false) return `<h3>Bot tiền thật</h3><div class="why">${esc((lb && lb.note) || "Chưa bật.")}</div>`;
+  const t = lb.today || {};
+  const rows = (lb.recent || []).slice(0, 30).map((o) => `<tr><td>${esc(o.symbol || "?")} <span class="bd">${{ buy: "MUA", sell_part: "BÁN 1 PHẦN", sell_all: "BÁN HẾT" }[o.kind] || o.kind}</span>${o.dry ? ' <span class="bd na">THỬ</span>' : ""}</td>
+    <td class="r">${o.sol ? fmt(o.sol, 4) + " SOL" : "–"}</td><td>${esc(o.status)}${o.note ? `<div class="why">${esc(o.note)}</div>` : ""}</td>
+    <td>${o.sig ? `<a href="https://solscan.io/tx/${esc(o.sig)}" target="_blank" rel="noopener">tx ↗</a>` : ""}</td></tr>`).join("");
+  return `<h3>Bot tiền thật</h3>
+    <div class="grid4">${[["Trạng thái", lb.on ? (lb.dry ? "BẬT · THỬ" : "BẬT · TIỀN THẬT") : lb.killed ? "DỪNG HÔM NAY" : "TẮT"], ["Ví bot", lb.wallet ? short(lb.wallet, 4) : "chưa có khóa"],
+      ["Lệnh mở", `${lb.open}/${lb.max_open}`], ["Hôm nay", `${t.buys || 0} lệnh · ${t.pnl_usd >= 0 ? "+" : ""}${fmt(t.pnl_usd, 2)} USD`]]
+      .map(([k, v]) => `<div><div class="k">${k}</div><div class="v" style="font-size:14px">${v}</div></div>`).join("")}</div>
+    <div class="why">${lb.usd_per_buy} USD mỗi lệnh · tối đa ${lb.max_trades_day} lệnh/ngày · dừng khi lỗ ${lb.daily_loss_usd} USD/ngày${lb.last_skip ? ` · bỏ qua gần nhất: ${esc(lb.last_skip)}` : ""}${lb.last_error ? ` · <span style="color:var(--red)">lỗi: ${esc(lb.last_error)}</span>` : ""}</div>
+    ${lb.key ? `<button class="ghost" id="lbsw" data-on="${lb.on ? 1 : 0}" style="margin:8px 0;${lb.on ? "border-color:var(--red);color:var(--red)" : ""}">${lb.on ? "■ DỪNG BOT" : "▶ BẬT BOT"}</button>` : `<div class="why">Chưa có file khóa ví bot.</div>`}
+    ${rows ? `<table class="bt"><tbody>${rows}</tbody></table>` : ""}`;
 }
 $("#botm").onclick = (e) => { e.preventDefault(); showBot(); };
 $$("#tabs button").forEach((b) => b.onclick = () => setView(b.dataset.view));

@@ -219,6 +219,10 @@ def make_handler(svc: InsiderService, access_code: str | None, health: dict, cal
                                      **{k: m.get(k) for k in ("creates", "trades_tracked", "active_coins", "queue", "dropped", "signals",
                                                               "discovery_latency_s", "signal_latency_s", "smart_watchlist", "smart_v2",
                                                               "wal_checkpoint")}}
+                if nc is not None and getattr(nc[0], "live", None):      # the real-money bot: switches and counts only
+                    lb = nc[0].live
+                    h["livebot"] = {"key": bool(lb.kp), "on": lb.on(), "dry": lb.dry, "killed": lb.killed(), "orders": lb.stat["orders"],
+                                    "errors": lb.stat["errors"]}
                 if nc is not None and getattr(nc[0], "balances", None):  # watched wallets' balances: counts only
                     h["balances"] = nc[0].balances.stat
                 if esm is not None and getattr(esm, "seed_info", None):   # research seed: version + import counts only
@@ -332,6 +336,17 @@ def make_handler(svc: InsiderService, access_code: str | None, health: dict, cal
                 from urllib.parse import urlsplit
                 res = callers.post(path, urlsplit(self.path).query, body)
                 return self._json(*res) if res else self._json(404, {"error": "route"})
+            if path == "/api/nc/livebot":                     # the real-money bot's switch {on: true|false} (access code)
+                lb = getattr(nc[0], "live", None) if nc else None
+                if lb is None:
+                    return self._json(409, {"error": "off", "message": "bot tiền thật chưa bật (LIVEBOT=1)"})
+                try:
+                    on = bool(json.loads(body or b"{}").get("on"))
+                except ValueError:
+                    return self._json(400, {"error": "json"})
+                if not on:
+                    lb.s.put("livebot_stop_day", None)
+                return self._json(200, {"on": lb.set_on(on), "dry": lb.dry})
             if path == "/api/nc/request":                     # "Thêm coin": queued for the research pipeline
                 return self._json(*nc_request(esm, body))
             if path == "/api/nc/watch":                       # "Thêm ví": a wallet watched from now on
@@ -531,6 +546,9 @@ def nc_get(nc, store, path: str, raw: str) -> tuple[int, object]:
                      "balance": bal.get(w) if bal else {"status": "off"}, "tokens": bal.tokens(w) if bal and q.get("tokens") == "1" else None,
                      "trades": trades, "research": [{**r, "roles": json.loads(r["roles"] or "[]")} for r in research],
                      "links": lk, "funding": fund, "flags": flags, "sol_usd": eng.sol_usd if eng else None}
+    if name == "livebot":                                       # the real-money bot: status (never the key)
+        lb = getattr(eng, "live", None) if eng else None
+        return 200, (lb.status() if lb else {"enabled": False, "note": "bot tiền thật chưa bật (cần LIVEBOT=1 trong kol_radar.env)"})
     if name == "bot":                                           # the PAPER bot's results (nothing is signed or sent)
         from insiders import ncbot
         try:
@@ -715,6 +733,7 @@ def open_newcoins(sdir: Path, on: bool):
     stop = threading.Event()
     threading.Thread(target=eng.run_forever, args=(stop,), daemon=True, name="nc-engine").start()
     threading.Thread(target=eng.bot.run_prices, args=(stop,), daemon=True, name="paper-prices").start()   # paper only
+    eng.live = start_livebot(sdir, eng, stop)
     threading.Thread(target=stream.run_forever, args=(stop,), daemon=True, name="nc-stream").start()
     print(f"[insiders] New Coins LIVE: stream {stream.stat['provider']} websocket", flush=True)
     return eng, stream
@@ -752,6 +771,32 @@ def open_esm(sdir: Path, backup_ok: bool = True):
                 st.seed_info["error"] = f"{type(e).__name__}: {str(e)[:120]}"
                 print(f"[insiders] Early Smart Money: nạp lỗi {st.seed_info['error']}", flush=True)
     return st
+
+
+def start_livebot(sdir: Path, eng, stop):
+    """The REAL-MONEY bot (insiders.livebot: the ONLY module that may sign), only when LIVEBOT=1. Its key file:
+    LIVEBOT_KEYFILE (default <state dir>/bot_wallet.key), read by livebot, never logged or sent. Still needs the page
+    switch, and stays DRY-RUN until LIVEBOT_DRY=0."""
+    import threading
+    if os.environ.get("LIVEBOT") != "1":
+        return None
+    from insiders import livebot as L
+    from insiders.track import Store
+    from insiders.watch import Rpc
+    path = Path(os.environ.get("LIVEBOT_KEYFILE") or sdir / "bot_wallet.key")
+    kp = None
+    try:
+        kp = L.load_key(path) if path.is_file() else None
+    except Exception as e:                                      # a bad key file: shown on the page, never its content
+        print(f"[insiders] live bot: không đọc được file khóa ({type(e).__name__})", flush=True)
+    key = os.environ.get("HELIUS_API_KEY")
+    rpc = Rpc(url=f"https://mainnet.helius-rpc.com/?api-key={key}", gap_s=0.05) if key else Rpc(gap_s=0.3)
+    bot = L.LiveBot(Store(sdir / "insiders_track.db"), lambda: eng.sol_usd, rpc, kp)
+    eng.bot.live = bot
+    threading.Thread(target=bot.run_forever, args=(stop,), daemon=True, name="livebot").start()
+    print(f"[insiders] live bot: khóa {'có' if kp else 'CHƯA CÓ'} · {'DRY-RUN' if bot.dry else 'TIỀN THẬT'} · công tắc {'bật' if bot.on() else 'tắt'}",
+          flush=True)
+    return bot
 
 
 def start_esm_worker(sdir: Path):

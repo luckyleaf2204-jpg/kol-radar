@@ -935,7 +935,13 @@ def test_insider_modules_never_sign_or_send_transactions():
     forbidden = re.compile(r"Keypair|solders|nacl\.signing|sendTransaction|sendRawTransaction|/swap/v1/swap\b|"
                            r"/swap-instructions|private_key|secret_key")
     for f in pathlib.Path(WT.__file__).parent.glob("*.py"):
+        if f.name == "livebot.py":                       # the ONE real-money module (2026-11-27, the owner's request)
+            continue
         assert not forbidden.search(f.read_text(encoding="utf-8")), f.name
+    src = (pathlib.Path(WT.__file__).parent / "livebot.py").read_text(encoding="utf-8")
+    assert '(os.environ.get("LIVEBOT_DRY") or "1") != "0"' in src           # dry-run unless the owner says otherwise
+    site = (pathlib.Path(WT.__file__).parent / "site.py").read_text(encoding="utf-8")
+    assert 'if os.environ.get("LIVEBOT") != "1":\n        return None' in site  # not even started without LIVEBOT=1
 
 
 # ---------------------------------------------------------------- wallet quality per (wallet, coin)

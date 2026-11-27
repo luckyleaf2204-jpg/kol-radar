@@ -247,6 +247,14 @@ MIGRATIONS = [
     ALTER TABLE nc_paper ADD COLUMN mode TEXT DEFAULT 'curve';
     ALTER TABLE nc_paper ADD COLUMN last_t REAL;
     """,
+    # v10 (2026-11-27): orders of the REAL-MONEY bot (insiders.livebot; off unless the owner turns it on). New table only.
+    """
+    CREATE TABLE IF NOT EXISTS live_order (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, pos_id INTEGER, mint TEXT, symbol TEXT, kind TEXT, t REAL, done_t REAL,
+        status TEXT, dry INTEGER, req_amount INTEGER, sol REAL, tokens INTEGER, sig TEXT, note TEXT);
+    CREATE INDEX IF NOT EXISTS lo_pos ON live_order (pos_id);
+    CREATE INDEX IF NOT EXISTS lo_t ON live_order (t);
+    """,
 ]
 
 

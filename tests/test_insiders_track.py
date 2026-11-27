@@ -385,7 +385,9 @@ def test_signal_snapshot_and_outcomes_are_measured_without_interpolation(tmp_pat
 def test_no_code_path_signs_or_sends_a_transaction():
     root = Path(__file__).resolve().parents[1] / "insiders"
     bad = re.compile(r"sendTransaction|sendRawTransaction|signTransaction|Keypair|secretKey|private_key|/swap/v1/swap\b|swap-instructions", re.I)
-    for p in [*root.glob("*.py"), root / "page" / "app.js"]:
+    for p in [*root.glob("*.py"), root / "page" / "app.js", root / "page" / "live" / "live.js"]:
+        if p.name == "livebot.py":                       # the ONE real-money module, locked (see test_insiders_core)
+            continue
         assert not bad.search(p.read_text(encoding="utf-8")), p.name
 
 
