@@ -294,6 +294,15 @@ MIGRATIONS = [
 WAL_LIMIT_BYTES = 64 * 1024 * 1024
 
 
+# Indexes for the page's reads; IF NOT EXISTS and outside MIGRATIONS (an index changes no row and no column, and a
+# migration would first copy the whole multi-GB database). 2026-11-28: without them the New Coins status (COUNT over
+# nc_obs) and the coin detail (a creator's coins) scanned whole tables under the store lock: requests queued (502).
+ENSURE_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS nco_taken ON nc_obs (taken_at)",
+    "CREATE INDEX IF NOT EXISTS ncc_creator ON nc_coin (creator)",
+)
+
+
 def checkpoint(db) -> tuple | None:
     """Move the WAL into the database and truncate the WAL file (disk, G0). Busy readers just make it a no-op."""
     try:
@@ -330,6 +339,25 @@ class Store:
                     if self.db.in_transaction:                # a failed step leaves the old schema and rows intact
                         self.db.rollback()
                     raise
+            for sql in ENSURE_INDEXES:
+                try:
+                    self.db.execute(sql)
+                except sqlite3.OperationalError:               # a table this database does not have
+                    pass
+            self.db.commit()
+        self._ro = threading.local()
+
+    def qr(self, sql: str, args=()) -> list[dict]:
+        """A read for the page on this thread's own read-only connection: it never waits for the store lock (WAL readers
+        see the last commit). In-memory stores (tests) have no second connection: the locked q()."""
+        if self.path == ":memory:":
+            return self.q(sql, args)
+        db = getattr(self._ro, "db", None)
+        if db is None:
+            db = sqlite3.connect(Path(self.path).resolve().as_uri() + "?mode=ro", uri=True, check_same_thread=False, timeout=30)
+            db.row_factory = sqlite3.Row
+            self._ro.db = db
+        return [dict(r) for r in db.execute(sql, args).fetchall()]
 
     def _skip_existing_columns(self, sql: str) -> str:
         """SQLite has no ADD COLUMN IF NOT EXISTS: a column that is already there is not added again (a re-run is safe)."""

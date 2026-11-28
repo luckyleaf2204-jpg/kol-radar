@@ -661,16 +661,19 @@ class Engine:
             v = sorted(d)
             return round(v[min(len(v) - 1, int(len(v) * p))], 2) if v else None
         day = self.now() - 86400
-        q1 = lambda sql, a=(): self.s.q(sql, a)[0]["n"]          # noqa: E731
-        return {**self.stat, "sol_usd": self.sol_usd, "active_coins": len(self.coins), "late_coins": len(self.late), "queue": self.q.qsize(), "smart_watchlist": len(self.book.smart), "paper_open": sum(len(v) for v in self.bot.pos.values()), "paper_prices": self.bot.stat,
-                "smart_v2": self.book.v2_counts(),
-                "discovery_latency_s": {"p50": pct(self.disc_lat, .5), "p90": pct(self.disc_lat, .9)},
-                "signal_latency_s": {"p50": pct(self.sig_lat, .5), "p90": pct(self.sig_lat, .9)},
+        q1 = lambda sql, a=(): _rq(self.s)(sql, a)[0]["n"]        # noqa: E731
+        hit = getattr(self, "_counts", None)
+        if not hit or self.now() - hit[0] > 30:                  # the 24 h counts: at most every 30 s (the page polls)
+            hit = self._counts = (self.now(), {
                 "coins_24h": q1("SELECT COUNT(*) AS n FROM nc_coin WHERE t_create >= ?", (day,)),
                 "with_buys_24h": q1("SELECT COUNT(*) AS n FROM nc_coin WHERE t_create >= ? AND buyers > 0", (day,)),
                 "smart_coins_24h": q1("SELECT COUNT(*) AS n FROM nc_coin WHERE t_create >= ? AND smart > 0", (day,)),
                 "signals_24h": q1("SELECT COUNT(*) AS n FROM nc_signal WHERE seen_at >= ?", (day,)),
-                "obs_24h": q1("SELECT COUNT(*) AS n FROM nc_obs WHERE taken_at >= ?", (day,))}
+                "obs_24h": q1("SELECT COUNT(*) AS n FROM nc_obs WHERE taken_at >= ?", (day,))})
+        return {**self.stat, "sol_usd": self.sol_usd, "active_coins": len(self.coins), "late_coins": len(self.late), "queue": self.q.qsize(), "smart_watchlist": len(self.book.smart), "paper_open": sum(len(v) for v in self.bot.pos.values()), "paper_prices": self.bot.stat,
+                "smart_v2": self.book.v2_counts(),
+                "discovery_latency_s": {"p50": pct(self.disc_lat, .5), "p90": pct(self.disc_lat, .9)},
+                "signal_latency_s": {"p50": pct(self.sig_lat, .5), "p90": pct(self.sig_lat, .9)}, **hit[1]}
 
 
 class Stream:
@@ -717,27 +720,32 @@ class Stream:
 
 
 # ---------------------------------------------------------------------------------------------- read side (page)
+def _rq(store):
+    """The page reads on its own read-only connection (no store lock) when the store has one."""
+    return getattr(store, "qr", None) or store.q
+
+
 def coins(store, max_age_s: int = WINDOW_S, limit: int = 400, book: "SmartBook | None" = None) -> list[dict]:
     now = time.time()
-    rows = store.q("SELECT mint, name, symbol, creator, platform, t_create, seen_at, price, mc_sol, liq_sol, buyers, smart, buy_sol, sell_sol, "
+    rows = _rq(store)("SELECT mint, name, symbol, creator, platform, t_create, seen_at, price, mc_sol, liq_sol, buyers, smart, buy_sol, sell_sol, "
                    "trades, dev_sol, dev_sold, first_buy_t, first_buy_seen, signals, closed FROM nc_coin WHERE t_create >= ? "
                    "ORDER BY t_create DESC LIMIT ?", (now - max_age_s, limit))
     ev = {}
     sm = [r["mint"] for r in rows if r["smart"]]
     if sm:
-        for s in store.q(f"SELECT mint, evidence FROM nc_signal WHERE kind='SMART_MONEY' AND mint IN ({','.join('?' * len(sm))})", sm):
+        for s in _rq(store)(f"SELECT mint, evidence FROM nc_signal WHERE kind='SMART_MONEY' AND mint IN ({','.join('?' * len(sm))})", sm):
             e = json.loads(s["evidence"] or "{}")
             ev[s["mint"]] = {"wallets": [{k: w.get(k) for k in ("wallet", "rank", "multi", "why")} for w in e.get("wallets", [])][:3],
                              "last": e.get("last")}
     watched = {}
     if sm:                                                       # only coins a watched wallet bought: a few rows, indexed
-        for t in store.q(f"SELECT mint, wallet, t, price, sol, sig FROM nc_trade WHERE smart=1 AND buy=1 AND mint IN ({','.join('?' * len(sm))}) "
+        for t in _rq(store)(f"SELECT mint, wallet, t, price, sol, sig FROM nc_trade WHERE smart=1 AND buy=1 AND mint IN ({','.join('?' * len(sm))}) "
                          "ORDER BY t", sm):
             watched.setdefault(t["mint"], []).append(t)
     sc = [r["mint"] for r in rows if '"SCORE"' in (r["signals"] or "")]
     score_ev = {}
     if sc:
-        for x in store.q(f"SELECT mint, evidence FROM nc_signal WHERE kind='SCORE' AND mint IN ({','.join('?' * len(sc))})", sc):
+        for x in _rq(store)(f"SELECT mint, evidence FROM nc_signal WHERE kind='SCORE' AND mint IN ({','.join('?' * len(sc))})", sc):
             e = json.loads(x["evidence"] or "{}")
             score_ev[x["mint"]] = {"score": e.get("score"), "minute": e.get("minute"), "why": (e.get("why") or [])[:3]}
     for r in rows:
@@ -756,13 +764,13 @@ def coins(store, max_age_s: int = WINDOW_S, limit: int = 400, book: "SmartBook |
 
 
 def coin_detail(store, mint: str, book: SmartBook | None = None) -> dict | None:
-    c = store.q("SELECT * FROM nc_coin WHERE mint=?", (mint,))
+    c = _rq(store)("SELECT * FROM nc_coin WHERE mint=?", (mint,))
     if not c:
         return None
     c = c[0]
     c["signals"] = [{**s, "wallets": json.loads(s["wallets"] or "[]"), "evidence": json.loads(s["evidence"] or "{}")}
-                    for s in store.q("SELECT * FROM nc_signal WHERE mint=? ORDER BY t, kind", (mint,))]
-    trades = store.q("SELECT sig, wallet, buy, sol, tokens, price, t, slot, seen_at, dev, smart FROM nc_trade WHERE mint=? ORDER BY t, slot LIMIT 3000", (mint,))
+                    for s in _rq(store)("SELECT * FROM nc_signal WHERE mint=? ORDER BY t, kind", (mint,))]
+    trades = _rq(store)("SELECT sig, wallet, buy, sol, tokens, price, t, slot, seen_at, dev, smart FROM nc_trade WHERE mint=? ORDER BY t, slot LIMIT 3000", (mint,))
     smart, info = (book.smart, book.info) if book else ({}, {})
     by: dict[str, dict] = {}
     for t in trades:
@@ -874,10 +882,10 @@ def metadata(uri: str | None, get=None, now=time.time) -> dict | None:
 
 def dev_history(store, creator: str, mint: str | None = None, limit: int = 12) -> dict:
     """The creator's other coins SEEN BY THIS STREAM (since it started): how many, how they did. Our own data only."""
-    rows = store.q("SELECT mint, symbol, name, t_create, buyers, smart, mc_sol, dev_sold, signals, platform FROM nc_coin WHERE creator=? "
+    rows = _rq(store)("SELECT mint, symbol, name, t_create, buyers, smart, mc_sol, dev_sold, signals, platform FROM nc_coin WHERE creator=? "
                    "ORDER BY t_create DESC LIMIT 200", (creator,))
     other = [r for r in rows if r["mint"] != mint]
-    peaks = {o["mint"]: o["mx"] for o in store.q(
+    peaks = {o["mint"]: o["mx"] for o in _rq(store)(
         "SELECT mint, MAX(max_price) AS mx FROM nc_obs WHERE mint IN (SELECT mint FROM nc_coin WHERE creator=?) GROUP BY mint", (creator,))}
     for r in other:
         r["peak_mc_sol"] = round(peaks[r["mint"]] * P.SUPPLY, 1) if peaks.get(r["mint"]) else None
