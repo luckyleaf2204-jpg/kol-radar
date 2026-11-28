@@ -10,7 +10,13 @@ A new pump.fun coin is a hit when
     MC $DW_ASK_MC (side thread, the RPC of plans X / S; never the stream or engine thread).
 A hit = signal DEV_WATCH on the coin, a row in dev_hit, an opt-in Telegram alert, and paper plan W (never real money).
 A funded creator joins the watch ("child"), so its next coin is caught at creation. A watched creator that turns
-out to make junk coins (>= SPAM_MIN coins in SPAM_WINDOW_S, >= SPAM_DEAD of them dead) is switched off."""
+out to make junk coins (>= SPAM_MIN coins in SPAM_WINDOW_S, >= SPAM_DEAD of them dead) is switched off.
+
+2026-11-28 (the owner expects the old groups to launch again around 1 Dec): every wallet of the research cohorts
+COHORTS (table `wallets`, read only - the cohorts themselves are never changed) is watched too (role "cohort"), for
+both paths above, and for a third one:
+  - "buy": a cohort wallet buys >= COHORT_MIN_SOL within COHORT_EARLY_S of the coin's creation (their bundle /
+    launch wallets). Wallets that bought > COHORT_FREQ_MAX coins in the last 24 h are skipped there (bots / traders)."""
 from __future__ import annotations
 
 import json
@@ -26,7 +32,10 @@ HUBS = frozenset({"5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9"})   # funded 7 
 SPAM_MIN, SPAM_DEAD, SPAM_DEAD_MC_SOL, SPAM_WINDOW_S = 3, 0.7, 40.0, 48 * 3600
 DW_ASK_MC = 4_000.0                                             # USD MC from which the creator's funder is looked up
 SEED = Path(__file__).with_name("devwatch_seed.json")
-HOW = {"creator": "dev cũ dùng lại ví", "funded": "ví mới do ví cũ cấp tiền"}
+HOW = {"creator": "dev cũ dùng lại ví", "funded": "ví mới do ví cũ cấp tiền", "buy": "ví nhóm cũ mua ngay lúc mở"}
+COHORTS = ("DEPTH", "STANK", "INSIDERS")
+COHORT_SKIP_SOURCES = ("successor:deposit",)                    # exchange deposit addresses: not a person
+COHORT_EARLY_S, COHORT_MIN_SOL, COHORT_FREQ_MAX = 120.0, 0.05, 10
 
 
 class DevWatch:
@@ -38,6 +47,8 @@ class DevWatch:
         self.res: dict[str, dict] = {}                          # mint -> {"matched", "how"} found by the side thread
         self.stat = {"watched": 0, "asked": 0, "checked": 0, "hits": 0, "spam_off": 0, "error": None}
         self.watch: dict[str, dict] = {}
+        self.freq: dict[str, dict] = {}                         # cohort wallet -> {mint: t of its first buy} (24 h)
+        self.cohort: dict[str, dict] = {}                       # cohort wallet -> {"role", "coin", "note"} (whatever its watch role)
         self._load(seed)
 
     @property
@@ -58,9 +69,28 @@ class DevWatch:
                     self.s.db.execute("INSERT OR IGNORE INTO dev_watch VALUES (?,?,?,?,?,'on',?)",
                                       (w, info.get("role"), info.get("mint"), info.get("symbol"), d.get("built_at") or 0, info.get("of")))
                 self.s.db.commit()
+            try:
+                rows = list(self.s.db.execute(f"SELECT wallet, cohort, source FROM wallets WHERE cohort IN "
+                                              f"({','.join('?' * len(COHORTS))})", COHORTS))
+            except Exception:                                    # no research cohorts in this state dir
+                rows = []
+            for r in rows:
+                w, src = r[0], r[2] or ""
+                if w in BOTS or w in HUBS or any(k in src for k in COHORT_SKIP_SOURCES):
+                    continue
+                self.s.db.execute("INSERT OR IGNORE INTO dev_watch VALUES (?,?,?,?,?,'on',?)",
+                                  (w, "cohort", r[1], r[1], self.now(), src[:120]))
+                self.cohort[w] = {"role": "cohort", "coin": r[1], "symbol": r[1], "note": src[:120]}
+            self.s.db.commit()
             for r in self.s.db.execute("SELECT * FROM dev_watch WHERE status='on'"):
                 self.watch[r["wallet"]] = dict(r)
+            coh = list(self.cohort)
+            if coh:                                              # how busy each cohort wallet was in the last 24 h
+                for w, m, t in self.s.db.execute(f"SELECT wallet, mint, MIN(t) FROM nc_trade WHERE buy=1 AND t>=? AND wallet IN "
+                                                 f"({','.join('?' * len(coh))}) GROUP BY wallet, mint", (self.now() - 86400, *coh)):
+                    self.freq.setdefault(w, {})[m] = t
         self.stat["watched"] = len(self.watch)
+        self.stat["cohort"] = len(self.cohort)
 
     # -- engine thread
     def on_create(self, engine, db, c, now: float) -> list:
@@ -68,6 +98,18 @@ class DevWatch:
         if w and w in self.watch:
             return self._hit(engine, db, c, w, "creator", now)
         return []
+
+    def on_buy(self, engine, db, c, w: str, sol: float, t: float, now: float) -> list:
+        """A cohort wallet buying at the launch (the engine thread, on each non-dev buy of a pump.fun coin)."""
+        if w not in self.cohort or "DEV_WATCH" in c.signals:
+            return []
+        seen = self.freq.setdefault(w, {})
+        seen.setdefault(c.mint, t)
+        for m in [m for m, x in seen.items() if x < now - 86400]:
+            del seen[m]
+        if t - c.t0 > COHORT_EARLY_S or sol < COHORT_MIN_SOL or len(seen) > COHORT_FREQ_MAX:
+            return []
+        return self._hit(engine, db, c, w, "buy", now)
 
     def look(self, c, mc_usd: float | None) -> None:
         """Ask once per coin, from MC $DW_ASK_MC, for the creator's funder (the side thread answers)."""
@@ -98,7 +140,7 @@ class DevWatch:
 
     def _hit(self, engine, db, c, matched: str, how: str, now: float) -> list:
         creator = c.row.get("creator")
-        info = self.watch.get(matched) or {}
+        info = (self.cohort.get(matched) if how == "buy" else None) or self.watch.get(matched) or self.cohort.get(matched) or {}
         n, dead = self._spam(db, creator, c.mint, now)
         px = engine.sol_usd
         mc = (c.row.get("mc_sol") or 0) * px if px else None
@@ -111,13 +153,16 @@ class DevWatch:
                 self.stat["spam_off"] += 1
             return []
         src = f"{info.get('symbol') or (info.get('coin') or '')[:6]}"
-        why = f"{HOW[how]}: {matched[:6]}… ({info.get('role') or '?'} của {src or 'coin đã gọi kèo'})"
+        if info.get("role") == "cohort":
+            why = f"{HOW[how]}: {matched[:6]}… (nhóm {info.get('coin')}: {(info.get('note') or '')[:60]})"
+        else:
+            why = f"{HOW[how]}: {matched[:6]}… ({info.get('role') or '?'} của {src or 'coin đã gọi kèo'})"
         engine._signal(db, c, "DEV_WATCH", now, now, [creator, matched], {"why": why, "how": how, "matched": matched,
                                                                          "role": info.get("role"), "coin": info.get("coin"), "symbol": info.get("symbol")})
         db.execute("INSERT OR IGNORE INTO dev_hit VALUES (?,?,?,?,?,?,?,?)", (c.mint, c.row.get("symbol"), now, creator, matched, how, mc, why))
-        if how == "funded" and creator not in self.watch:       # its next coin is caught at creation
+        if how in ("funded", "buy") and creator not in self.watch:   # the creator's next coin is caught at creation
             row = {"wallet": creator, "role": "child", "coin": info.get("coin"), "symbol": info.get("symbol"), "added_t": now,
-                   "status": "on", "note": f"được {matched[:6]}… cấp tiền"}
+                   "status": "on", "note": f"được {matched[:6]}… cấp tiền" if how == "funded" else f"coin có {matched[:6]}… (nhóm cũ) mua lúc mở"}
             db.execute("INSERT OR IGNORE INTO dev_watch VALUES (?,?,?,?,?,?,?)", tuple(row.values()))
             self.watch[creator] = row
             self.stat["watched"] = len(self.watch)

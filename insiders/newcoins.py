@@ -479,6 +479,8 @@ class Engine:
                 if c.dev_tokens / P.SUPPLY >= DEV_RISK:
                     self._signal(db, c, "RISK", t, seen, [e["user"]], {"why": f"creator mua {c.dev_tokens / P.SUPPLY:.0%} nguồn cung", "sig": sig})
             else:
+                if r["platform"] == "pump.fun":                 # dev watch: a wallet of the old groups buying at the launch
+                    out += self.dw.on_buy(self, db, c, e["user"], sol, t, seen or t)
                 new = e["user"] not in c.buyers
                 c.buyers.add(e["user"])
                 r["buyers"] = len(c.buyers)

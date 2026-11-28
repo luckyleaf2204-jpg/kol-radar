@@ -121,3 +121,43 @@ def test_funder_lookup_skips_a_transaction_the_rpc_will_not_return():
         return {"transaction": {"message": {"instructions": [{"program": "system", "parsed": {
             "type": "transfer", "info": {"source": NEWDEV, "destination": DEV}}}]}}, "meta": {}}
     assert FundCheck(rpc).funder(DEV, None) == NEWDEV
+
+
+BUNDLER = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"
+
+
+def test_old_group_wallets_are_watched_and_a_launch_buy_is_caught(tmp_path):
+    st, e = eng(tmp_path)
+    e.sol_usd = 250.0
+    st.db.execute("INSERT INTO wallets (wallet, cohort, source) VALUES (?,?,?)", (BUNDLER, "DEPTH", "external:ví bundle SNACKS"))
+    st.db.execute("INSERT INTO wallets (wallet, cohort, source) VALUES (?,?,?)", (NEWDEV, "INSIDERS", "successor:deposit"))
+    st.db.commit()
+    e.dw = DW.DevWatch(st, now=lambda: T0)                               # reload: the cohorts join the watch
+    assert BUNDLER in e.dw.cohort and NEWDEV not in e.dw.cohort         # an exchange deposit address is not watched
+    assert st.q("SELECT role FROM dev_watch WHERE wallet=?", (BUNDLER,))[0]["role"] == "cohort"
+    assert st.q("SELECT cohort FROM wallets WHERE wallet=?", (BUNDLER,))[0]["cohort"] == "DEPTH"   # cohorts untouched
+    vs, k = 30_000_000_000, 30_000_000_000 * 1_073_000_000_000_000
+    e.put("c", 100, logs(create()), T0 + 1)
+    e.put("d", 101, logs(trade(BUNDLER, 0.01, 1, vsol=vs, vtok=k // vs)), T0 + 3)    # a dust test buy: nothing
+    e.step(drain(e))
+    assert st.q("SELECT * FROM dev_hit") == []
+    e.put("b", 102, logs(trade(BUNDLER, 2.0, 1, vsol=vs, vtok=k // vs)), T0 + 5)     # 2 SOL at the launch: caught
+    e.step(drain(e))
+    hit = st.q("SELECT * FROM dev_hit")
+    assert len(hit) == 1 and hit[0]["how"] == "buy" and "nhóm DEPTH" in hit[0]["note"]
+    assert st.q("SELECT role FROM dev_watch WHERE wallet=?", (DEV,))[0]["role"] == "child"   # the creator is watched now
+    assert len(st.q("SELECT * FROM nc_paper WHERE cfg='W'")) == 1
+
+
+def test_a_busy_group_wallet_does_not_fire(tmp_path):
+    st, e = eng(tmp_path)
+    e.sol_usd = 250.0
+    st.db.execute("INSERT INTO wallets (wallet, cohort, source) VALUES (?,?,?)", (BUNDLER, "STANK", "external:ví mua lúc ra coin STANK"))
+    st.db.commit()
+    e.dw = DW.DevWatch(st, now=lambda: T0)
+    e.dw.freq[BUNDLER] = {f"m{i}": T0 - 60 for i in range(DW.COHORT_FREQ_MAX + 1)}   # bought 11 coins today: a trader / bot
+    vs, k = 30_000_000_000, 30_000_000_000 * 1_073_000_000_000_000
+    e.put("c", 100, logs(create()), T0 + 1)
+    e.put("b", 102, logs(trade(BUNDLER, 2.0, 1, vsol=vs, vtok=k // vs)), T0 + 5)
+    e.step(drain(e))
+    assert st.q("SELECT * FROM dev_hit") == []
