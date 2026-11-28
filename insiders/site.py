@@ -239,6 +239,15 @@ def make_handler(svc: InsiderService, access_code: str | None, health: dict, cal
                 if callers is not None:                       # Smart Caller Hunter: counts only
                     h["callers"] = callers.health()
                 return self._json(200, h)
+            if path == "/debug/stacks" and self.client_address[0] in ("127.0.0.1", "::1"):   # local only, no lock taken
+                import sys as _sys
+                import threading as _th
+                import traceback as _tb
+                names = {t.ident: t.name for t in _th.enumerate()}
+                out = []
+                for tid, fr in _sys._current_frames().items():
+                    out.append(f"--- {names.get(tid, tid)}" + chr(10) + "".join(_tb.format_stack(fr)[-8:]))
+                return self._send(200, "text/plain; charset=utf-8", chr(10).join(out).encode())
             if path in ("/pons", "/pons/"):                       # Pons paper bot page (data via /api/pons)
                 from insiders.ponsbot import PAGE as PONS_PAGE
                 return self._send(200, "text/html; charset=utf-8", PONS_PAGE.encode())

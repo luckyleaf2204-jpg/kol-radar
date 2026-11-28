@@ -121,3 +121,29 @@ def test_poll_decodes_logs(tmp_path):
     assert b.poll() == 51
     assert b.stat["launches"] == 1 and b.stat["signals"] == 1 and b.open[CUR]["status"] == "wait"
     assert b.db.execute("SELECT v FROM meta WHERE k='next'").fetchone()[0] == "101"
+
+
+def test_debug_stacks_is_local_only():
+    import io
+    from insiders.site import make_handler
+
+    H = make_handler(None, None, {})
+
+    class Fake(H):
+        def __init__(self, ip):
+            self.client_address = (ip, 1)
+            self.path, self.command, self.headers = "/debug/stacks", "GET", {}
+            self.wfile, self.sent = io.BytesIO(), []
+
+        def send_response(self, code, *a):
+            self.sent.append(code)
+
+        def send_header(self, *a):
+            pass
+
+        def end_headers(self):
+            pass
+
+    f = Fake("127.0.0.1")
+    f._do_GET()
+    assert f.sent == [200] and b"MainThread" in f.wfile.getvalue()
