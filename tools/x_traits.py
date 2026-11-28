@@ -23,7 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from insiders import flow as F  # noqa: E402
 
-LAT_S, COST, SL, ARM, TRAIL, HOLD = 3, 0.055, 0.20, 0.20, 0.20, 900
+LAT_S, COST, SL, ARM, TRAIL, HOLD = float(__import__("os").environ.get("LAT_S") or 3), 0.055, 0.20, 0.20, 0.20, 900
 SUPPLY = 1e9
 
 

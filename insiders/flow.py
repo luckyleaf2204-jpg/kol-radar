@@ -127,6 +127,9 @@ def x_check(f: dict, plan: str = "X") -> list[str]:
 # and >= 2 real SOL ("loose X"), enter only when few buys are dust (< DUST_SOL; bots) and new buyers keep coming.
 # Measured on ~13 h of trades: train +15.5 % (without top 3 +9.3 %, n 147), test +19.2 % (+6.5 %, n 97). Unproven.
 XB_FROM, XB_TO, DUST_SOL, XB_DUST_MAX, XB_NEW_MIN = 60, 180, 0.05, 0.16, 5
+# XB30 (same day, after 4 live XB losses): XB + >= 30 independent buyers. Inside the XB entries the thin coins lost
+# (< 20 independent buyers: -7 %, 21 % won); at 10 s latency XB30 = +23.5 % (n 136, both halves ~+23 %, 10/13 hours > 0).
+XB_INDEP = {"XB": 5, "XB30": 30}
 
 
 def dust_share(trades: list, t: float) -> float:
@@ -139,9 +142,11 @@ def xb_loose(f: dict) -> bool:
     return f["w"]["15"]["net"] > 0 and f["independent"] >= 5 and f["real_sol"] >= MIN_REAL_SOL
 
 
-def xb_check(f: dict, trades: list) -> list[str]:
-    """XB at the first loose-X moment: [] = enter, else why not (no second chance on that coin)."""
+def xb_check(f: dict, trades: list, plan: str = "XB") -> list[str]:
+    """XB / XB30 at the first loose-X moment: [] = enter, else why not (no second chance on that coin)."""
     out, d = [], dust_share(trades, f["t"])
+    if f["independent"] < XB_INDEP[plan]:
+        out.append(f"{f['independent']} ví độc lập")
     if d >= XB_DUST_MAX:
         out.append(f"{d:.0%} lệnh mua là bụi < {DUST_SOL} SOL")
     if f["w"]["15"]["new"] < XB_NEW_MIN:

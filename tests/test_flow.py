@@ -179,3 +179,13 @@ def test_xb_wants_few_dust_buys_and_new_buyers_judged_once():
     assert any("bụi" in w for w in F.xb_check(dict(f, t=bots[-1][0]), bots))                  # 20 dust buys of 0.01 SOL: no
     assert any("người mua mới" in w for w in F.xb_check(dict(f, w=dict(f["w"], **{"15": dict(f["w"]["15"], new=2)})), trs))
     assert "XB" in B.XS_PLANS and "XB" in B.FUND_PLANS and B.CONFIGS["XB"]["sl"] == 0.20
+
+
+def test_xb30_also_wants_thirty_independent_buyers():
+    trs = [x for x in flowing() if x[0] - T0 <= 65]
+    f = dict(F.features(trs, T0, SLOT, trs[-1][0]))
+    f["w"] = dict(f["w"], **{"15": dict(f["w"]["15"], new=6)})
+    assert F.xb_check(dict(f, independent=12), trs) == []
+    assert any("ví độc lập" in w for w in F.xb_check(dict(f, independent=12), trs, "XB30"))
+    assert F.xb_check(dict(f, independent=35), trs, "XB30") == []
+    assert "XB30" in B.XS_PLANS and "XB30" in B.FUND_PLANS and "XB30" in B.CONFIGS
