@@ -351,3 +351,11 @@ def test_plan_m_skips_without_own_x_and_coins_that_went_higher(tmp_path):
     e2.put("b2", 102, logs(trade(W[1], 2.0, 1, buy=False, ts=T0 + 20, vsol=vs, vtok=k // vs)), T0 + 21)
     e2.step(drain(e2))
     assert not st2.q("SELECT 1 FROM nc_paper WHERE cfg='M'")
+
+
+def test_only_the_active_plans_open_new_positions(tmp_path, monkeypatch):
+    monkeypatch.setattr(B, "ACTIVE", frozenset({"X", "W"}))              # the owner's 2026-11-28 choice
+    now = [T0 + 5]
+    st, e, vs, vt = _strong(tmp_path, monkeypatch, now)
+    assert st.q("SELECT * FROM nc_signal WHERE mint=? AND kind='SCORE'", (MINT,))                # the signal stays
+    assert st.q("SELECT * FROM nc_paper WHERE cfg IN ('E', 'B', 'DD', 'F', 'M')") == []          # no new E / B / DD / F / M

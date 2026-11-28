@@ -96,6 +96,9 @@ CONFIGS = {                                                    # exit plans; A, 
     "D": {"tp": 3.0, "sl": 0.50, "hold": 3600, "label": "(cũ) chốt x3 · cắt -50% · 60 phút"},
 }
 OPEN_PLANS = ("E", "B", "DD")
+# plans that still OPEN new paper positions (2026-11-28: the owner kept only X, plus the rare dev watch W); positions
+# already open run to their exit. NC_PLANS="E,B,..." brings others back.
+ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,W").split(",") if x.strip())
 DD_MC_USD = float(os.environ.get("NC_DD_MC_USD") or 10_000)
 DD_SNIPER_WALLETS, DD_SNIPER_SHARE, DD_SNIPER_MIN = 2, 0.03, 0.001   # >= 2 wallets each holding >= 0.1 %, together >= 3 %
 DD_WAIT_S, DD_META_S = 1800, 25                                 # longest wait for the snipers; for the metadata / X check
@@ -360,7 +363,9 @@ def xs_eval(engine, db, c) -> None:
             px = engine.bot.sol_usd()
             if px and F_MC_LO <= f["price"] * P.SUPPLY * px < F_MC_HI:
                 plans.append("XSF")
-        engine.bot.open_xs(db, c, plans, engine.now(), note, [(w, first.get(w)) for w in top])
+        plans = [x for x in plans if x in ACTIVE]
+        if plans:
+            engine.bot.open_xs(db, c, plans, engine.now(), note, [(w, first.get(w)) for w in top])
 
 
 def features(c, book, now: float) -> dict:
@@ -478,6 +483,8 @@ class PaperBot:
         px = self.sol_usd()
         size = round(PAPER_USD / px, 6) if px else SIZE_SOL
         for name in OPEN_PLANS:
+            if name not in ACTIVE:
+                continue
             wait = CONFIGS[name].get("entry") == "dd"            # DD: the X check and the sniper rule come first
             due, status, why = (None, "wait", "đang kiểm tra X") if wait else (t + LATENCY_S, "pending", None)
             cur = db.execute("INSERT INTO nc_paper (mint, symbol, cfg, signal_t, due_t, score, minute, size_sol, status, sold, got_sol, "
@@ -494,6 +501,8 @@ class PaperBot:
     def open_f(self, db, c, now: float) -> bool:
         """Plan F: one look at F_AGE_S; buys when the coin still trades and its MC is in the band (no score, no live bot)."""
         px = self.sol_usd()
+        if "F" not in ACTIVE:
+            return False
         if not px or not c.last_t or now - c.last_t > F_ALIVE_S or not c.row.get("mc_sol"):
             return False
         if not F_MC_LO <= c.row["mc_sol"] * px < F_MC_HI:
@@ -510,7 +519,7 @@ class PaperBot:
 
     def open_w(self, db, c, now: float, note: str) -> None:
         """Plan W (dev watch hit): one paper entry F_LATENCY_S later at the curve price; exits as E (no live bot)."""
-        if c.migrated or any(p["cfg"] == "W" for p in self.pos.get(c.mint) or []):
+        if "W" not in ACTIVE or c.migrated or any(p["cfg"] == "W" for p in self.pos.get(c.mint) or []):
             return
         px = self.sol_usd()
         size, due = (round(PAPER_USD / px, 6) if px else SIZE_SOL), now + F_LATENCY_S
@@ -541,6 +550,9 @@ class PaperBot:
 
     def m_look(self, db, c, now: float) -> None:
         """Plan M on each step of a young coin: the X check is asked from MC $4K; one entry when the MC is in the band."""
+        if "M" not in ACTIVE:
+            c.mdone = True
+            return
         px = self.sol_usd()
         if not px or not c.row.get("mc_sol") or now - c.t0 > M_MAX_AGE_S:
             if now - c.t0 > M_MAX_AGE_S:
