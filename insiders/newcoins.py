@@ -615,7 +615,7 @@ class Engine:
         db.execute(f"INSERT OR REPLACE INTO nc_coin ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", tuple(r.get(k) for k in cols))
         c.dirty = False
 
-    RET_BATCH = 5000
+    RET_BATCH = 1000
 
     def retention(self, now: float) -> None:
         """Bounded disk: raw trades kept KEEP_TRADES_S (Smart Money trades forever); quiet coins (< 3 buyers, NEW only)
@@ -634,7 +634,7 @@ class Engine:
             n_tr += cur.rowcount
             if cur.rowcount < self.RET_BATCH:
                 break
-            time.sleep(0.05)
+            time.sleep(0.2)                                     # the page and the stream get the lock in between
         with self.s.lock:
             old = [r[0] for r in self.s.db.execute("SELECT mint FROM nc_coin WHERE t_create < ? AND buyers < 3 AND signals = '[\"NEW\"]'",
                                                    (now - KEEP_QUIET_COINS_S,))]

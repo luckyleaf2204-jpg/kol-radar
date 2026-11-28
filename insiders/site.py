@@ -218,7 +218,7 @@ def make_handler(svc: InsiderService, access_code: str | None, health: dict, cal
                     h["newcoins"] = {"connected": nc[1].stat["connected"], "msgs": nc[1].stat["msgs"], "reconnects": nc[1].stat["reconnects"],
                                      **{k: m.get(k) for k in ("creates", "trades_tracked", "active_coins", "queue", "dropped", "signals",
                                                               "discovery_latency_s", "signal_latency_s", "smart_watchlist", "smart_v2",
-                                                              "wal_checkpoint")},
+                                                              "wal_checkpoint", "retention", "retention_error")},
                                      "devwatch": dict(nc[0].dw.stat), "gradwatch": dict(nc[0].grad.stat)}
                 if nc is not None and getattr(nc[0], "live", None):      # the real-money bot: switches and counts only
                     lb = nc[0].live
