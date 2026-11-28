@@ -465,7 +465,14 @@ def nc_get(nc, store, path: str, raw: str) -> tuple[int, object]:
             limit = max(1, min(1000, int(q.get("limit") or 400)))
         except ValueError:
             return 400, {"error": "number"}
-        return 200, {"coins": N.coins(st, age, limit, eng.book if eng else None), "now": time.time(), "sol_usd": eng.sol_usd if eng else None}
+        rows = N.coins(st, age, limit, eng.book if eng else None)
+        di = getattr(eng, "devinfo", None) if eng else None
+        if di is not None:
+            try:
+                di.for_list(rows)                               # c["dev"]: coins, ATH, wins, followers, SOL
+            except Exception as e:                              # the list never fails because of the dev facts
+                di.stat["error"] = f"{type(e).__name__}: {str(e)[:80]}"
+        return 200, {"coins": rows, "now": time.time(), "sol_usd": eng.sol_usd if eng else None}
     if name == "report":
         from insiders.nc_report import report
         return 200, report(st)
@@ -593,6 +600,13 @@ def nc_get(nc, store, path: str, raw: str) -> tuple[int, object]:
             pi = _pumpinfo()                                    # pump.fun public API (cached): links, description, dev profile
             d["project"] = N.metadata(d.get("uri"))                # the creator's own metadata at launch (X, TG, web, tool)
             d["dev_profile"] = pi.user(d["creator"]) if d.get("creator") else None
+            di = getattr(eng, "devinfo", None) if eng else None
+            if di is not None and d.get("creator"):
+                try:
+                    d["dev"] = di.for_coin(d["creator"], d["mint"],      # tokens only for the open panel (budgeted)
+                                          getattr(eng, "balances", None) if q.get("assets") == "1" else None)
+                except Exception as e:
+                    d["dev"] = {"error": type(e).__name__}
         return (200, d) if d else (404, {"error": "coin"})
     return 404, {"error": "route"}
 
@@ -1121,6 +1135,13 @@ def serve(host: str = "127.0.0.1", port: int = 8780, watch: bool = True, svc: In
         eng.balances = Balances(Store(sdir / "insiders_track.db"), lambda: list(eng.book.smart), Rpc(gap_s=0.3),
                                 sol_usd=lambda: eng.sol_usd)
         threading.Thread(target=eng.balances.run_forever, args=(threading.Event(),), daemon=True, name="balances").start()
+    if nc is not None and (os.environ.get("NC_DEVINFO") or "1") != "0":   # the dev of each new coin (insiders.devinfo)
+        import threading
+        from insiders.devinfo import DevInfo
+        from insiders.watch import Rpc
+        eng = nc[0]
+        eng.devinfo = DevInfo(eng.s, sol_usd=lambda: eng.sol_usd, pumpinfo=_pumpinfo(), rpc=Rpc(gap_s=0.5))
+        threading.Thread(target=eng.devinfo.run_forever, args=(threading.Event(),), daemon=True, name="devinfo").start()
     if started and (sdir / "insiders_track.db").exists():      # the WAL guard: dumps stacks / restarts before a full disk
         from insiders import dbwatch
         health["walguard"] = (lambda g: g.stat if g else None)(dbwatch.start(sdir / "insiders_track.db"))

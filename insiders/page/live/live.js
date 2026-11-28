@@ -144,6 +144,43 @@ async function detail(m) {
   try { const d = await api(`/api/nc/coin?mint=${m}`); S.det[m] = { t: now(), d }; return d; }
   catch (e) { S.det[m] = { t: now(), d: h ? h.d : null }; return null; }
 }
+// the dev of a coin (insiders.devinfo): coins made, ATH, how many reached the win line, followers, what it holds
+const kusd = (v) => v === null || v === undefined ? "–" : v >= 1e6 ? `$${fmt(v / 1e6, 2)}M` : v >= 1e3 ? `$${fmt(v / 1e3, 1)}K` : `$${fmt(v, 0)}`;
+function devFacts(d) {
+  const out = [];
+  if (d.username) out.push(`${esc(d.username)}${d.x ? ` (𝕏 @${esc(d.x)})` : ""}`);
+  out.push(d.profile_known ? `${fmt(d.followers || 0, 0)} follower` : `follower …`);
+  out.push(d.sol === null || d.sol === undefined ? "SOL …" : `ví ${fmt(d.sol, 2)} SOL${d.sol_usd ? ` (${kusd(d.sol_usd)})` : ""}`);
+  return out.join(" · ");
+}
+function devLine(c) {
+  const d = c.dev;
+  if (!d) return "";
+  if (!d.coins) return `<div class="devl"><span class="k">DEV</span> <span class="dim">ví mới, chưa thấy coin nào khác</span> · ${devFacts(d)}</div>`;
+  const cls = d.wins ? "ok" : d.coins >= 5 ? "bad" : "warn";
+  const best = d.ath_best_usd ? `ATH cao nhất ${d.ath_best_grad ? "≥" : ""}${kusd(d.ath_best_usd)}${d.ath_best_symbol ? ` (${esc(d.ath_best_symbol)})` : ""}` : "chưa có ATH";
+  return `<div class="devl"><span class="k">DEV</span> ${d.coins} coin · <span class="${cls}">${d.wins} coin ATH ≥$20K${d.win_rate !== null ? ` (${fmt(d.win_rate * 100, 0)}%)` : ""}</span> · ${best} · trung vị ${kusd(d.ath_median_usd)} · ${devFacts(d)}</div>`;
+}
+function devPanel(c) {
+  const d = c.dev;
+  if (!d || d.error) return "";
+  const tiles = [["Coin đã tạo", d.coins], [`ATH ≥ ${kusd(d.win_usd)}`, `${d.wins}${d.win_rate !== null ? ` (${fmt(d.win_rate * 100, 0)}%)` : ""}`],
+    ["ATH cao nhất", d.ath_best_usd ? `${d.ath_best_grad ? "≥" : ""}${kusd(d.ath_best_usd)}` : "–"], ["ATH trung vị", kusd(d.ath_median_usd)],
+    ["≥ $10K / $50K / $100K", `${d.n10k} / ${d.n50k} / ${d.n100k}`], ["Dev đã bán", `${d.dev_sold} coin`],
+    ["Follower pump.fun", d.profile_known ? fmt(d.followers || 0, 0) : "đang tải…"],
+    ["SOL trong ví", d.sol === null || d.sol === undefined ? "đang tải…" : `${fmt(d.sol, 2)}${d.sol_usd ? ` (${kusd(d.sol_usd)})` : ""}`],
+    ["Token đang giữ", d.tokens_usd !== undefined && d.tokens_usd !== null ? kusd(d.tokens_usd) : (d.tokens_note ? esc(d.tokens_note) : "–")],
+    ["Tổng tài sản", d.total_usd ? kusd(d.total_usd) : "–"]];
+  const toks = (d.tokens || []).length ? `<div class="dim" style="margin-top:6px">Token lớn nhất: ${d.tokens.slice(0, 5).map((t) => `${esc(t.symbol || short(t.mint))} ${kusd(t.usd)}`).join(" · ")}</div>` : "";
+  const rows = (d.recent || []).map((o) => `<tr><td>${esc(o.symbol || "?")}</td><td class="r">${age(now() - o.t_create)} trước</td>
+    <td class="r"><b>${o.ath_usd ? `${o.grad ? "≥" : ""}${kusd(o.ath_usd)}` : "–"}</b></td><td>${o.ath_usd >= d.win_usd ? '<span class="bd sm">≥$20K</span>' : ""}${o.grad ? '<span class="bd" title="Đã lên sàn: hệ thống không theo giá sau đó, ATH thật có thể cao hơn">LÊN SÀN</span>' : ""}${o.dev_sold ? '<span class="bd tx">DEV BÁN</span>' : ""}</td></tr>`).join("");
+  return `<h3>Dev của coin này</h3>
+    <div class="grid4">${tiles.map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${v}</div></div>`).join("")}</div>${toks}
+    ${d.username ? `<div style="margin-top:6px"><span class="k">Hồ sơ pump.fun</span> ${esc(d.username)}${d.x ? ` · 𝕏 @${esc(d.x)}` : ""}</div>` : ""}
+    ${rows ? `<div style="margin-top:8px"><span class="k">Các coin khác của dev (mới nhất trước, ATH hệ thống thấy)</span><table class="bt"><tbody>${rows}</tbody></table></div>`
+      : `<div class="dim" style="margin-top:6px">Chưa thấy coin nào khác của ví này kể từ ${d.since ? age(now() - d.since) + " trước" : "khi luồng chạy"}: dev thường dùng ví mới cho mỗi coin.</div>`}
+    <div class="dim" style="margin-top:6px">ATH = giá cao nhất hệ thống thấy trên curve × giá SOL hiện tại. Coin đã lên sàn ghi “≥”: sau khi lên sàn hệ thống không theo giá nữa. Lịch sử chỉ tính từ khi luồng bắt đầu chạy.</div>`;
+}
 function row(c) {
   const p = primary(c);
   const cls = ["rw", two(c) ? "p-two" : p === "HIGH_ALERT" ? "p-ha" : c.smart ? "p-sm" : "", S.first || S.seen.has(c.mint) ? "" : "new",
@@ -153,7 +190,7 @@ function row(c) {
   return `<div class="${cls}" data-m="${c.mint}">
     <div class="cn"><div class="sym">${esc(c.symbol || "?")}${two(c) ? ` <span class="twob">${c.smart} VÍ THEO DÕI</span>` : ""}</div>
       <div class="nm">${esc(c.name)} · <span class="age" data-t="${c.t_create}">${age(now() - c.t_create)}</span></div>
-      <div class="fb">${firstBuy(c)}</div>${c.score ? `<div class="sline"><span class="scb">ĐIỂM ${c.score.score}</span> phút ${fmt(c.score.minute, 0)} · ${c.score.why.map(esc).join(" · ")}</div>` : ""}${c.watch ? `<div class="wline">${watchLine(c)}</div>` : ""}${F.sig === "FOCUS" && c.smart_ev ? `<div class="why">${reason(c)}</div>` : ""}
+      <div class="fb">${firstBuy(c)}</div>${devLine(c)}${c.score ? `<div class="sline"><span class="scb">ĐIỂM ${c.score.score}</span> phút ${fmt(c.score.minute, 0)} · ${c.score.why.map(esc).join(" · ")}</div>` : ""}${c.watch ? `<div class="wline">${watchLine(c)}</div>` : ""}${F.sig === "FOCUS" && c.smart_ev ? `<div class="why">${reason(c)}</div>` : ""}
       ${F.sig === "FOCUS" ? (S.det[c.mint] && S.det[c.mint].d ? socials(S.det[c.mint].d, true) : `<div class="soc"><span class="no">đang tải X / dev…</span></div>`) : ""}</div>
     <div class="sgc"><span class="pr ${p}">${TXT[p]}</span></div>
     <div class="num" data-l="MC">${mc}</div><div class="num ${c.liq_sol ? "" : "z"}" data-l="Liq">${usd(c.liq_sol)}</div><div class="num ${vol ? "" : "z"}" data-l="Vol">${usd(vol)}</div>
@@ -264,7 +301,7 @@ function closeSide() { S.open = null; history.replaceState(null, "", location.pa
 async function refreshSide() {
   const m = S.open;
   let c;
-  try { c = await api(`/api/nc/coin?mint=${m}`); } catch (e) { return; }
+  try { c = await api(`/api/nc/coin?mint=${m}&assets=1`); } catch (e) { return; }
   if (m !== S.open) return;
   const sm = c.buyers_list.filter((w) => w.smart);
   const sigs = c.signals.filter((s) => s.kind !== "RISK");
@@ -282,6 +319,7 @@ async function refreshSide() {
     <div class="grid4">${[["MC", c.mc_sol === null ? "–" : usd(c.mc_sol)], ["Liq", usd(c.liq_sol)], ["Buyers", c.buyers], ["Smart", sm.length],
       ["Vào (mua)", usd(c.buy_sol)], ["Ra (bán)", usd(c.sell_sol)], ["Creator mua", usd(c.dev_sol)], ["Mua trong tx/slot tạo", `${inTx}/${inSlot}`]]
       .map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${v}</div></div>`).join("")}</div>
+    ${devPanel(c)}
     <h3>Dự án & Dev</h3>
     <div class="proj">
       ${socials(c, false)}
