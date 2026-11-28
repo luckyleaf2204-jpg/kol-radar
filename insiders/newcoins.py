@@ -387,8 +387,18 @@ class Engine:
                 if "24h" in L["done"] or now - L["t0"] > 86400 + 3600:
                     del self.late[m]
             db.commit()
-        if now - self.last_retention > 3600:
-            self.retention(now)
+        if now - self.last_retention > 3600 and not getattr(self, "_ret_busy", False):
+            self.last_retention = now                           # the old rows go in a side thread, in small batches
+            self._ret_busy = True
+
+            def _ret(t=now):
+                try:
+                    self.retention(t)
+                except Exception as e:                          # shown on /healthz, tried again next hour
+                    self.stat["retention_error"] = f"{type(e).__name__}: {str(e)[:80]}"
+                finally:
+                    self._ret_busy = False
+            threading.Thread(target=_ret, daemon=True, name="nc-retention").start()
         for a in alerts:
             if self.alert:
                 try:
@@ -605,20 +615,41 @@ class Engine:
         db.execute(f"INSERT OR REPLACE INTO nc_coin ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", tuple(r.get(k) for k in cols))
         c.dirty = False
 
+    RET_BATCH = 5000
+
     def retention(self, now: float) -> None:
         """Bounded disk: raw trades kept KEEP_TRADES_S (Smart Money trades forever); quiet coins (< 3 buyers, NEW only)
-        3 days; then the WAL file is checkpointed and truncated so the deletes do not keep disk."""
+        3 days; then the WAL file is checkpointed and truncated so the deletes do not keep disk.
+        2026-11-28: one DELETE over nc_trade (no index on t: a full scan of ~1.6 M rows) plus one nc_signal scan per
+        quiet coin held the store lock for minutes: the site hung (502) and the WAL grew. Now small batches (old rows
+        come first in rowid order), the lock released between them; run in its own thread (step() does not wait)."""
         self.last_retention = now
+        cut = now - KEEP_TRADES_S
+        n_tr = 0
+        while True:
+            with self.s.lock:
+                cur = self.s.db.execute("DELETE FROM nc_trade WHERE rowid IN (SELECT rowid FROM nc_trade WHERE t < ? AND smart=0 "
+                                        "LIMIT ?)", (cut, self.RET_BATCH))
+                self.s.db.commit()
+            n_tr += cur.rowcount
+            if cur.rowcount < self.RET_BATCH:
+                break
+            time.sleep(0.05)
         with self.s.lock:
-            self.s.db.execute("DELETE FROM nc_trade WHERE t < ? AND smart=0", (now - KEEP_TRADES_S,))
             old = [r[0] for r in self.s.db.execute("SELECT mint FROM nc_coin WHERE t_create < ? AND buyers < 3 AND signals = '[\"NEW\"]'",
                                                    (now - KEEP_QUIET_COINS_S,))]
-            for m in old:
-                self.s.db.execute("DELETE FROM nc_coin WHERE mint=?", (m,))
-                self.s.db.execute("DELETE FROM nc_signal WHERE mint=?", (m,))
-            self.s.db.commit()
+        for i in range(0, len(old), 500):
+            part = old[i:i + 500]
+            q = ",".join("?" * len(part))
+            with self.s.lock:
+                self.s.db.execute(f"DELETE FROM nc_coin WHERE mint IN ({q})", part)
+                self.s.db.execute(f"DELETE FROM nc_signal WHERE mint IN ({q})", part)
+                self.s.db.commit()
+            time.sleep(0.05)
+        with self.s.lock:
             from insiders.track import checkpoint
             self.stat["wal_checkpoint"] = checkpoint(self.s.db)
+        self.stat["retention"] = {"t": now, "trades": n_tr, "coins": len(old), "s": round(self.now() - now, 1)}
 
     def metrics(self) -> dict:
         def pct(d, p):
