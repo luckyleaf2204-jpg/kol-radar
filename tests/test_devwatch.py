@@ -264,3 +264,28 @@ def test_the_group_behind_a_big_launch_is_traced_and_its_next_launch_caught(tmp_
     rows = {r["wallet"]: r for r in st.q("SELECT * FROM dev_watch WHERE role='builder'")}
     assert set(rows) == {DEV, BUNDLER, FUND} and "MC $" in rows[FUND]["note"] and "ví cấp vốn" in rows[FUND]["note"]
     assert BUNDLER in e.dw.cohort                                          # its launch buys are watched now
+
+
+class BusyRpc(SendRpc):
+    def __init__(self, txs, busy):
+        super().__init__(txs)
+        self.busy = set(busy)
+
+    def __call__(self, method, params):
+        if method == "getSignaturesForAddress" and params[0] in self.busy:
+            return [{"signature": f"b{i}", "blockTime": T0 - 10 ** 6, "err": None} for i in range(params[1]["limit"])]
+        return super().__call__(method, params)
+
+
+def test_an_exchange_never_becomes_a_child_and_old_ones_go_off(tmp_path):
+    st, e = eng(tmp_path)
+    watch(e, st, NEWDEV, role="network")
+    e.dw.rpc = BusyRpc({NEWDEV: [("s2", T0 - 60, [(KID, 20000.0), (KID2, 2.0)])]}, busy={KID})
+    assert e.dw.scan_one(NEWDEV, 0, T0) == 1 and KID not in e.dw.watch and KID2 in e.dw.watch
+    e.dw.fc.busy.clear()
+    e.dw.rpc.busy = {KID2}                                               # an old child turns out to be a hub
+    assert e.dw.verify_kids() == 1 and KID2 not in e.dw.watch
+    assert st.q("SELECT status FROM dev_watch WHERE wallet=?", (KID2,))[0]["status"] == "off"
+    e.dw.watch[KID] = {"wallet": KID, "role": "network"}                  # a watched hub funding a creator: no hit
+    e.dw.rpc = FakeRpc({DEV: KID}, busy={KID})
+    assert e.dw.check(DEV, None) is None

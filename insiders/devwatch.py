@@ -268,9 +268,28 @@ class DevWatch:
     # -- side thread
     def check(self, creator: str, create_sig: str | None) -> dict | None:
         f = self.fc.funder(creator, create_sig)
-        if f and f in self.watch and f not in BOTS and f not in HUBS:
+        if f and f in self.watch and f not in BOTS and f not in HUBS and not self.fc.is_busy(f):
             return {"matched": f}
         return None
+
+    def verify_kids(self) -> int:
+        """Children added before the busy check: an exchange / hub among them is switched off. Returns how many."""
+        off = 0
+        for w, row in list(self.watch.items()):
+            if row.get("role") != "child" or not str(row.get("note") or "").startswith("nhận "):
+                continue
+            if self.fc.is_busy(w):
+                with self.s.lock:
+                    self.s.db.execute("UPDATE dev_watch SET status='off', note=? WHERE wallet=?",
+                                      ("ví bận (sàn / hub): " + str(row.get("note"))[:80], w))
+                    self.s.db.execute("UPDATE dev_scan SET busy=1 WHERE wallet=?", (w,))
+                    self.s.db.commit()
+                self.watch.pop(w, None)
+                self.cohort.pop(w, None)
+                off += 1
+        self.stat["kids_busy_off"] = self.stat.get("kids_busy_off", 0) + off
+        self.stat["kids"] -= off
+        return off
 
     def run(self, stop: threading.Event) -> None:
         while not stop.is_set():
@@ -337,6 +356,8 @@ class DevWatch:
                 for dst, sol in self._sent(w, x["signature"]):
                     if sol < KID_MIN_SOL or dst in self.watch or dst in BOTS or dst in HUBS or self.stat["kids"] >= KIDS_MAX:
                         continue
+                    if self.fc.is_busy(dst):                    # an exchange / hub (>= 1000 transactions): not a group wallet
+                        continue
                     parent = self.watch.get(w) or {}
                     note = f"nhận {sol:.2f} SOL từ {w[:6]}… (tầng {depth + 1}, {parent.get('coin') or parent.get('symbol') or '?'})"
                     row = {"wallet": dst, "role": "child", "coin": parent.get("coin"), "symbol": parent.get("symbol"),
@@ -378,6 +399,11 @@ class DevWatch:
 
     def run_scan(self, stop: threading.Event) -> None:
         stop.wait(120)                                           # let the stream and the funder lookups start first
+        if self.rpc is not None:
+            try:
+                self.verify_kids()
+            except Exception as e:
+                self.stat["scan_error"] = f"{type(e).__name__}: {str(e)[:80]}"
         while not stop.is_set():
             if self.rpc is not None:
                 self.scan_round(stop)
