@@ -67,6 +67,9 @@ TX_SOL = 0.0004                                                # network + prior
 RENT_SOL = 0.00204                                             # rent of the token account the first buy opens (not reclaimed)
 
 
+from insiders import xalloc as XA  # noqa: E402
+
+
 def fixed_cost(stage: int, closed: bool) -> float:
     """SOL a real position pays whatever its size: the token account, the buy, each part sold, the final sell."""
     return RENT_SOL + TX_SOL * (1 + stage + (1 if closed else 0))
@@ -97,6 +100,8 @@ CONFIGS = {                                                    # exit plans; A, 
           "label": "X riêng của coin + MC $5-7K (không vào khi cao hơn) · cắt -35% · x2 bán 50% · còn lại trailing -40% từ đỉnh"},
     "W": {"scale": True, "sl": 0.35, "first": 2.0, "part1": 0.5, "second": 5.0, "part2": 0.25, "trail": 0.40, "entry": "w",
           "label": "dev watch: coin do ví dev đã theo dõi tạo (hoặc ví mới do ví đó cấp tiền) · thoát như E"},
+    **{k: {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "xs", "alloc": True, "label": v["label"]}
+       for k, v in XA.PLANS.items()},                         # split allocation of the X signal (insiders.xalloc)
     "A": {"tp": 1.5, "sl": 0.30, "hold": 900, "label": "(cũ) chốt +50% · cắt -30% · 15 phút"},
     "C": {"arm": 1.3, "trail": 0.25, "sl": 0.35, "hold": 3600, "label": "(cũ) trailing từ +30% bám đỉnh -25% · 60 phút"},
     "D": {"tp": 3.0, "sl": 0.50, "hold": 3600, "label": "(cũ) chốt x3 · cắt -50% · 60 phút"},
@@ -104,7 +109,7 @@ CONFIGS = {                                                    # exit plans; A, 
 OPEN_PLANS = ("E", "B", "DD")
 # plans that still OPEN new paper positions (2026-11-28: the owner kept only X, plus the rare dev watch W); positions
 # already open run to their exit. NC_PLANS="E,B,..." brings others back.
-ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,X2,XB,XB30,W").split(",") if x.strip())
+ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,X2,XB,XB30,W,XA,XPY,XAV,XRS").split(",") if x.strip())
 DD_MC_USD = float(os.environ.get("NC_DD_MC_USD") or 10_000)
 DD_SNIPER_WALLETS, DD_SNIPER_SHARE, DD_SNIPER_MIN = 2, 0.03, 0.001   # >= 2 wallets each holding >= 0.1 %, together >= 3 %
 DD_WAIT_S, DD_META_S = 1800, 25                                 # longest wait for the snipers; for the metadata / X check
@@ -113,7 +118,7 @@ F_AGE_S, F_ALIVE_S = 45, 60                                     # F: age of the 
 F_MC_LO, F_MC_HI = 6_000.0, 10_000.0
 F_LATENCY_S = float(os.environ.get("NC_F_LATENCY_S") or 3)
 XS_PLANS = ("X", "X2", "XB", "XB30", "S")                                           # the rules judged per coin (insiders.flow)
-FUND_PLANS = ("X", "X2", "XB", "XB30", "S", "XS", "XSF")                             # positions that wait for the funding check
+FUND_PLANS = ("X", "X2", "XB", "XB30", "S", "XS", "XSF", "XA", "XPY", "XAV", "XRS")                             # positions that wait for the funding check
 M_MC_LO, M_MC_HI, M_PEAK_MAX, M_MAX_AGE_S, M_ASK_MC = 5_000.0, 7_000.0, 10_000.0, 3600, 4_000.0
 XS_FUND_WAIT_S = 20                                             # longest wait for the funding check of the top buyers
 
@@ -372,7 +377,7 @@ def xs_eval(engine, db, c) -> None:
         w15 = f["w"]["15"]
         note = (f"{plan} · {age:.0f} giây · {f['independent']} ví độc lập · net 15s {w15['net']:+.2f} SOL · "
                 f"{w15['new']} người mua mới · MC {f['price'] * P.SUPPLY:.0f} SOL")
-        plans = [plan]
+        plans = [plan] + (list(XA.PLANS) if plan == "X" else [])   # the same X signal: the 4 split allocations
         if plan in ("X", "S") and "XS" not in c.xs_done:                                # XS: one entry per coin, X first, else S
             c.xs_done.add("XS")
             plans.append("XS")
@@ -492,6 +497,10 @@ class PaperBot:
         self.book = None                                        # the engine's SmartBook (DD re-checks the gates)
         self.fund = FundCheck()                                 # X / S: funders of the top buyers (side thread, site.py)
         for p in store.q("SELECT * FROM nc_paper WHERE status IN ('wait', 'pending', 'open')"):
+            if p["cfg"] in XA.PLANS:                             # split allocation: its legs so far
+                legs = store.q("SELECT n, price, cap_sol FROM nc_leg WHERE pos_id=? ORDER BY n", (p["id"],))
+                p.update(legs=len(legs), cap_sol=(legs[0]["cap_sol"] if legs else p["size_sol"] / XA.PLANS[p["cfg"]]["legs"][0]),
+                         **({"p1": legs[0]["price"], "hi_tick": legs[0]["price"]} if legs else {}))
             self.pos.setdefault(p["mint"], []).append(p)
 
     # -- opening
@@ -554,14 +563,18 @@ class PaperBot:
         size = round(PAPER_USD / px, 6) if px else SIZE_SOL
         why, key = "đang kiểm nguồn vốn của các ví mua lớn", None
         for plan in ([plans] if isinstance(plans, str) else plans):
+            cap = round(XA.CAP_USD / px, 6) if px and plan in XA.PLANS else None
+            size_p = XA.leg_sol(plan, cap, 1) if cap else size
             cur = db.execute("INSERT INTO nc_paper (mint, symbol, cfg, signal_t, due_t, score, minute, size_sol, status, sold, got_sol, "
                              "stage, mode, reason, note) VALUES (?,?,?,?,NULL,0,?,?,'wait',0,0,0,'curve',?,?)",
-                             (c.mint, c.row.get("symbol"), plan, now, round((now - c.t0) / 60, 2), size, why, note))
+                             (c.mint, c.row.get("symbol"), plan, now, round((now - c.t0) / 60, 2), size_p, why, note))
             key = key or cur.lastrowid
             self.pos.setdefault(c.mint, []).append({"id": cur.lastrowid, "fund_key": key, "mint": c.mint, "symbol": c.row.get("symbol"),
                                                     "cfg": plan, "due_t": None, "status": "wait", "reason": why, "note": note,
-                                                    "signal_t": now, "size_sol": size, "peak": 1.0, "sold": 0.0, "got_sol": 0.0,
-                                                    "stage": 0, "mode": "curve"})
+                                                    "signal_t": now, "size_sol": size_p, "peak": 1.0, "sold": 0.0, "got_sol": 0.0,
+                                                    "stage": 0, "mode": "curve", **({"cap_sol": cap, "legs": 0} if cap else {})})
+            if cap:
+                c.keep_tr = True                                 # its trades stay in memory while the position lives
         self.fund.ask(key, [b for b in buys if b[1]])
 
     def m_look(self, db, c, now: float) -> None:
@@ -638,10 +651,48 @@ class PaperBot:
                 if t >= p["due_t"]:
                     tok = tokens_for(p["size_sol"], vsol, vtok)
                     self._set(db, p, status="open", entry_t=t, tokens=tok, entry_price=P.price_sol(vsol, vtok), peak=1.0, last_t=t)
+                    if p.get("cap_sol"):
+                        self._leg(db, p, t, p["size_sol"], tok, P.price_sol(vsol, vtok), "tín hiệu X")
                 continue
             if p["status"] == "open":
-                self._step(db, p, t, sol_for(p["tokens"], vsol, vtok) / p["size_sol"])
+                force = None
+                if p.get("cap_sol"):
+                    price, sl = P.price_sol(vsol, vtok), CONFIGS[p["cfg"]]["sl"]
+                    if p.get("p1") and price <= p["p1"] * (1 - sl):
+                        force = f"cắt lỗ -{sl:.0%} (giá lần mua 1)"
+                    if p.get("add_due") and t >= p["add_due"]:
+                        p["add_due"] = None
+                        if force or sol_for(p["tokens"], vsol, vtok) / p["size_sol"] <= 1 - sl:
+                            p.pop("add_why", None)               # an exit is hit: never buy more
+                        else:
+                            sol = XA.leg_sol(p["cfg"], p["cap_sol"], p["legs"] + 1)
+                            tok = tokens_for(sol, vsol, vtok)
+                            self._set(db, p, tokens=p["tokens"] + tok, size_sol=round(p["size_sol"] + sol, 9))
+                            self._leg(db, p, t, sol, tok, price, p.pop("add_why", ""))
+                self._step(db, p, t, sol_for(p["tokens"], vsol, vtok) / p["size_sol"], force=force)
         self._drop(mint)
+
+    def _leg(self, db, p, t, sol, tok, price, why) -> None:
+        """One buy of a split-allocation plan: logged in nc_leg (n, time, SOL, tokens, fill price, cap, why)."""
+        p["legs"] = (p.get("legs") or 0) + 1
+        if p["legs"] == 1:
+            p["p1"], p["hi_tick"] = price, price
+        db.execute("INSERT OR REPLACE INTO nc_leg VALUES (?,?,?,?,?,?,?,?)", (p["id"], p["legs"], t, sol, tok, price, p["cap_sol"], why))
+
+    def alloc_look(self, db, p, c, now: float) -> None:
+        """Split allocation: the next leg is asked when insiders.xalloc says so; it fills F_LATENCY_S later."""
+        from insiders import flow as FL
+        if not c.tr or not c.vs or p.get("add_due") or not p.get("p1") or (p.get("legs") or 0) >= len(XA.PLANS[p["cfg"]]["legs"]):
+            return
+        f = FL.features(c.tr, c.t0, c.create_slot, now)
+        if p.get("f0") is None:
+            p["f0"] = f                                          # the flow at the first fill (reference of XAV / XRS)
+            return
+        price = P.price_sol(*c.vs)
+        ok, why = XA.next_add(p["cfg"], p["legs"], f, p["f0"], price, p["p1"], p.get("hi_tick") or p["p1"], now - p["entry_t"])
+        p["hi_tick"] = max(p.get("hi_tick") or price, price)
+        if ok:
+            p["add_due"], p["add_why"] = now + F_LATENCY_S, why
 
     def _ext_m(self, p) -> float | None:
         px, sol = self.px.get(p["mint"]), self.sol_usd()
@@ -685,7 +736,7 @@ class PaperBot:
                 reason = f"hết {cfg['hold'] // 60} phút"
         if reason:
             got += (1 - sold) * m * size
-            net = got - fixed_cost(stage, True)                  # the result a real wallet would see
+            net = got - fixed_cost(stage, True) - TX_SOL * max(0, (p.get("legs") or 1) - 1)   # what a real wallet would see
             self._set(db, p, status="closed", exit_t=t, ratio=round(net / size, 4), exit_sol=round(net, 9), reason=reason,
                       peak=round(peak, 4), sold=1.0, got_sol=round(got, 9), stage=stage, trough=round(p["trough"], 4))
             if self.live is not None:
@@ -748,6 +799,8 @@ class PaperBot:
                 continue
             if p.get("mode", "curve") == "curve":
                 left = c is None or c.migrated
+                if not left and p.get("cap_sol") and p["status"] == "open":
+                    self.alloc_look(db, p, c, now)
                 if not left:
                     if (CONFIGS[p["cfg"]].get("scale") and (p.get("stage") or 0) == 0 and p.get("last_t")
                             and now - p["last_t"] >= DEAD_S and c.vs):

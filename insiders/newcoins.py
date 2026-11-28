@@ -203,7 +203,7 @@ class SmartBook:
 class Coin:
     __slots__ = ("mint", "creator", "t0", "seen", "buyers", "smart", "keys", "first_buy", "signals", "dev_tokens", "dev_sold",
                  "create_slot", "slot_buyers", "early_buyers", "row", "dirty", "tx_buyers", "snipe5", "maxp", "minp", "last_t",
-                 "migrated", "obs", "hold", "vs", "scored", "fchk", "tr", "pb", "xs_done", "xs_n", "mdone", "dwq", "bgq")
+                 "migrated", "obs", "hold", "vs", "scored", "fchk", "tr", "pb", "xs_done", "xs_n", "mdone", "dwq", "bgq", "keep_tr")
 
     def __init__(self, row: dict):
         self.mint, self.creator, self.t0, self.row = row["mint"], row["creator"], row["t_create"], row
@@ -225,6 +225,7 @@ class Coin:
         self.mdone = False                                      # paper plan M: its one entry (or never) is decided
         self.dwq = False                                        # dev watch: the creator's funder was asked for
         self.bgq = False                                        # dev watch: the group behind this launch was traced
+        self.keep_tr = False                                    # split allocation: keep the trades past 330 s
 
 
 class Engine:
@@ -471,7 +472,7 @@ class Engine:
         r["trades"] += 1
         if price and r["platform"] == "pump.fun":
             r["price"], r["mc_sol"] = price, price * P.SUPPLY
-            if t - c.t0 <= 330 and (not c.tr or t >= c.tr[-1][0]):      # plans X / S (insiders.flow.KEEP_S)
+            if (t - c.t0 <= 330 or c.keep_tr) and (not c.tr or t >= c.tr[-1][0]):   # X / S (flow.KEEP_S); split allocation
                 c.tr.append((t, e["user"], int(e["buy"]), sol, tok, price, slot, int(dev), sig))
                 c.pb.feed(t, price)
             c.maxp, c.minp, c.last_t = max(c.maxp or price, price), min(c.minp or price, price), t

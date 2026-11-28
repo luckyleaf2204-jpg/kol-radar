@@ -283,6 +283,11 @@ MIGRATIONS = [
     """
     ALTER TABLE dev_scan ADD COLUMN parent TEXT;
     """,
+    # v16 (2026-11-28): every buy of the split-allocation plans XA / XPY / XAV / XRS (insiders.xalloc). New table only.
+    """
+    CREATE TABLE IF NOT EXISTS nc_leg (pos_id INTEGER, n INTEGER, t REAL, sol REAL, tokens REAL, price REAL, cap_sol REAL,
+        why TEXT, PRIMARY KEY (pos_id, n));
+    """,
 ]
 
 
