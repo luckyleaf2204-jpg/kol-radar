@@ -279,6 +279,10 @@ MIGRATIONS = [
     CREATE TABLE IF NOT EXISTS dev_scan (
         wallet TEXT PRIMARY KEY, depth INTEGER, last_sig TEXT, last_t REAL, busy INTEGER DEFAULT 0, kids INTEGER DEFAULT 0);
     """,
+    # v15 (2026-11-28): the parent of each child found by the scan. New column only.
+    """
+    ALTER TABLE dev_scan ADD COLUMN parent TEXT;
+    """,
 ]
 
 

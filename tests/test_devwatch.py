@@ -227,7 +227,40 @@ def test_a_busy_wallet_is_not_scanned_for_children(tmp_path):
 def test_the_old_network_file_is_loaded_without_hubs_or_bots(tmp_path):
     d = json.loads(DW.NETWORK.read_text(encoding="utf-8"))
     ws = set(d["wallets"])
-    assert len(ws) > 1000 and not ws & DW.BOTS and not ws & DW.HUBS and not ws & set(d["dropped"])
+    assert 400 < len(ws) < 1000 and not ws & DW.BOTS and not ws & DW.HUBS and not ws & set(d["dropped"])
+    assert not any("holder" in "".join(x["src"]) or "liên kết vip" in x["src"] for x in d["wallets"].values())   # investors
     st, e = eng(tmp_path)
     n = st.q("SELECT COUNT(*) AS n FROM dev_watch WHERE role='network'")[0]["n"]
     assert e.dw.stat["cohort"] >= len(ws) and len(ws) - 60 <= n <= len(ws)   # a few already watched as dev-seed wallets
+
+
+def test_investors_of_the_cohorts_are_not_watched_and_old_rows_go_off(tmp_path):
+    st, e = eng(tmp_path)
+    st.db.execute("INSERT INTO wallets (wallet, cohort, source) VALUES (?,?,?)", (BUNDLER, "DEPTH", "external:ví bundle SNACKS"))
+    st.db.execute("INSERT INTO wallets (wallet, cohort, source) VALUES (?,?,?)", (KID, "INSIDERS", "holder"))
+    st.db.execute("INSERT INTO wallets (wallet, cohort, source) VALUES (?,?,?)", (KID2, "STANK", "external:ví giữ STANK / liên kết"))
+    st.db.execute("INSERT INTO dev_watch VALUES (?,?,?,?,?,'on',?)", (KID, "cohort", "INSIDERS", "INSIDERS", 0, "holder"))   # loaded before
+    st.db.commit()
+    dw = DW.DevWatch(st, now=lambda: T0)
+    assert BUNDLER in dw.cohort and KID not in dw.cohort and KID2 not in dw.cohort and KID not in dw.watch
+    assert st.q("SELECT status FROM dev_watch WHERE wallet=?", (KID,))[0]["status"] == "off"
+
+
+def test_the_group_behind_a_big_launch_is_traced_and_its_next_launch_caught(tmp_path):
+    st, e = eng(tmp_path)
+    e.sol_usd = 250.0
+    FUND = "Cw8CFyM9FkoMi7K7Crf6HNQqf4uEMzpKw6QNghXLvLkY"
+    e.dw.rpc = FakeRpc({DEV: FUND, BUNDLER: FUND})                       # the creator and its bundle: one funder
+    vs, k = 30_000_000_000, 30_000_000_000 * 1_073_000_000_000_000
+    e.put("c", 100, logs(create()), T0 + 1)
+    e.put("b", 100, logs(trade(BUNDLER, 3.0, 1, vsol=vs, vtok=k // vs)), T0 + 1)      # bought in the creation slot
+    vs = 120_000_000_000                                                  # MC ~ 220 SOL = $55K: a big launch
+    e.put("x", 130, logs(trade("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", 40, 1, vsol=vs, vtok=k // vs)), T0 + 60)
+    e.step(drain(e))
+    assert e.dw.bq.qsize() == 1 and e.coins[MINT].bgq
+    b = e.dw.bq.get_nowait()
+    assert {w for w, _, _ in b[3]} == {DEV, BUNDLER}
+    assert e.dw.builder_trace(*b) == 3                                    # creator, bundle, their funder
+    rows = {r["wallet"]: r for r in st.q("SELECT * FROM dev_watch WHERE role='builder'")}
+    assert set(rows) == {DEV, BUNDLER, FUND} and "MC $" in rows[FUND]["note"] and "ví cấp vốn" in rows[FUND]["note"]
+    assert BUNDLER in e.dw.cohort                                          # its launch buys are watched now

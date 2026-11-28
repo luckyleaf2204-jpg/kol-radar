@@ -21,6 +21,13 @@ The old research network (insiders/devwatch_network.json from insiders/result.js
 hops deep, linked / external / holders, repeat early buyers, entities; hubs and exchanges dropped) is watched the same
 way (role "network").
 
+Only the GROUP (owner, same day): the cohorts' holders / successors and "holds STANK" wallets are investors and are
+not watched (COHORT_SKIP_SOURCES); rows of them loaded before are switched off at start.
+
+Builders (owner, same day): a coin that reaches BUILDER_MC_USD within BUILDER_AGE_S is a group's launch: its creator,
+its bundle (buyers in the creation transaction / slot, bots and busy traders left out) and their SOL funders (hubs /
+busy wallets left out) join the watch (role "builder"), so the next launch of that group is caught.
+
 Children (owner, same day): a side thread scans the SOL each watched wallet SENDS (every SCAN_EVERY_S): a transfer
 >= KID_MIN_SOL to a wallet not watched yet adds it ("child", depth + 1, up to KID_DEPTH), so a fresh wallet the group
 funds is caught when it creates or buys. Wallets with >= BUSY_PER_DAY transactions a day are not scanned (traders /
@@ -45,7 +52,8 @@ SCAN_EVERY_S, SCAN_SIGS, SCAN_BACK_S = 2 * 3600, 25, 7 * 86400
 KID_MIN_SOL, KID_DEPTH, KIDS_MAX, BUSY_PER_DAY = 0.1, 2, 5000, 25
 HOW = {"creator": "dev cũ dùng lại ví", "funded": "ví mới do ví cũ cấp tiền", "buy": "ví nhóm cũ mua ngay lúc mở"}
 COHORTS = ("DEPTH", "STANK", "INSIDERS")
-COHORT_SKIP_SOURCES = ("successor:deposit",)                    # exchange deposit addresses: not a person
+COHORT_SKIP_SOURCES = ("successor:", "holder", "ví giữ STANK")   # deposit addresses, holders and their successors
+BUILDER_MC_USD, BUILDER_AGE_S, BUILDER_MAX, BUILDER_BUSY_COINS = 50_000.0, 3600, 10, 10
 COHORT_EARLY_S, COHORT_MIN_SOL, COHORT_FREQ_MAX = 120.0, 1.0, 10      # owner 2026-11-28: from 1 SOL
 
 
@@ -57,7 +65,9 @@ class DevWatch:
         self.q: queue.Queue = queue.Queue(maxsize=2000)
         self.res: dict[str, dict] = {}                          # mint -> {"matched", "how"} found by the side thread
         self.stat = {"watched": 0, "asked": 0, "checked": 0, "hits": 0, "spam_off": 0, "error": None,
-                     "kids": 0, "kids_found": 0, "scanned": 0, "scan_round": 0, "scan_error": None}
+                     "kids": 0, "kids_found": 0, "scanned": 0, "scan_round": 0, "scan_error": None,
+                     "builder_coins": 0, "builder_wallets": 0, "off_investors": 0}
+        self.bq: queue.Queue = queue.Queue(maxsize=500)        # builder tracing (the same side thread as the funders)
         self.network = network
         self.watch: dict[str, dict] = {}
         self.freq: dict[str, dict] = {}                         # cohort wallet -> {mint: t of its first buy} (24 h)
@@ -103,10 +113,21 @@ class DevWatch:
                     self.s.db.execute("INSERT OR IGNORE INTO dev_watch VALUES (?,?,?,?,?,'on',?)",
                                       (w, "network", "mạng cũ", "mạng cũ", d.get("built_at") or 0, note))
                     self.cohort.setdefault(w, {"role": "network", "coin": "mạng cũ", "symbol": "mạng cũ", "note": note})
+            keep = set(self.cohort)                              # cohort / network rows no longer on the lists: off
+            for r in list(self.s.db.execute("SELECT wallet FROM dev_watch WHERE status='on' AND role IN ('cohort','network')")):
+                if r[0] not in keep:
+                    self.s.db.execute("UPDATE dev_watch SET status='off', note='không phải ví nhóm (nhà đầu tư)' WHERE wallet=?", (r[0],))
+                    self.stat["off_investors"] += 1
+            on = {r[0] for r in self.s.db.execute("SELECT wallet FROM dev_watch WHERE status='on'")}
+            for r in list(self.s.db.execute("SELECT w.wallet, s.parent FROM dev_watch w LEFT JOIN dev_scan s ON s.wallet=w.wallet "
+                                            "WHERE w.status='on' AND w.role='child' AND w.note LIKE 'nhận %'")):
+                if not r[1] or r[1] not in on:                    # its parent is not a group wallet (any more)
+                    self.s.db.execute("UPDATE dev_watch SET status='off', note='ví mẹ không phải ví nhóm' WHERE wallet=?", (r[0],))
+                    self.stat["off_investors"] += 1
             self.s.db.commit()
             for r in self.s.db.execute("SELECT * FROM dev_watch WHERE status='on'"):
                 self.watch[r["wallet"]] = dict(r)
-                if r["role"] == "child" and str(r["note"] or "").startswith("nhận "):
+                if r["role"] == "builder" or (r["role"] == "child" and str(r["note"] or "").startswith("nhận ")):
                     self.cohort.setdefault(r["wallet"], {"role": "child", "coin": r["coin"], "symbol": r["symbol"], "note": r["note"]})
             coh = list(self.cohort)
             if coh:                                              # how busy each cohort wallet was in the last 24 h
@@ -135,6 +156,54 @@ class DevWatch:
         if t - c.t0 > COHORT_EARLY_S or sol < COHORT_MIN_SOL or len(seen) > COHORT_FREQ_MAX:
             return []
         return self._hit(engine, db, c, w, "buy", now)
+
+    def builder_look(self, c, mc_usd: float | None, now: float) -> None:
+        """A coin that ran to BUILDER_MC_USD early: queue its creator + bundle for the builder tracing (once)."""
+        if c.bgq or mc_usd is None or mc_usd < BUILDER_MC_USD or now - c.t0 > BUILDER_AGE_S or self.rpc is None:
+            return
+        c.bgq = True
+        first = {}
+        for x in c.tr:                                          # (t, wallet, buy, sol, tokens, price, slot, dev, sig)
+            if x[2] and x[1] not in first:
+                first[x[1]] = x[8]
+        bundle = [w for w in sorted(c.tx_buyers | c.slot_buyers) if w not in BOTS and w != c.creator][:BUILDER_MAX]
+        ws = [(c.creator, c.row.get("create_sig"), "ví tạo coin")] + [(w, first.get(w), "ví bundle") for w in bundle]
+        try:
+            self.bq.put_nowait((c.mint, c.row.get("symbol"), mc_usd, ws))
+        except queue.Full:
+            pass
+
+    def builder_trace(self, mint: str, symbol, mc_usd: float, ws: list) -> int:
+        """Side thread: the group behind one launch joins the watch (role 'builder'); returns the wallets added."""
+        now, added = self.now(), 0
+        tag = f"{symbol or mint[:6]} (MC ${mc_usd / 1000:.0f}K)"
+        with self.s.lock:
+            busy = {w for (w,) in self.s.db.execute(
+                "SELECT wallet FROM nc_trade WHERE buy=1 AND t>=? GROUP BY wallet HAVING COUNT(DISTINCT mint) > ?",
+                (now - 86400, BUILDER_BUSY_COINS))}
+        group = []
+        for w, sig, role in ws:
+            if not w or (role == "ví bundle" and w in busy):
+                continue
+            group.append((w, role))
+            f = self.fc.funder(w, sig)
+            if f and f not in BOTS and f not in HUBS and f not in busy and not self.fc.is_busy(f):
+                group.append((f, f"ví cấp vốn cho {role} {w[:6]}…"))
+        for w, role in group:
+            if w in self.watch:
+                continue
+            row = {"wallet": w, "role": "builder", "coin": mint, "symbol": symbol, "added_t": now, "status": "on",
+                   "note": f"{role} của {tag}"}
+            with self.s.lock:
+                self.s.db.execute("INSERT OR IGNORE INTO dev_watch VALUES (?,?,?,?,?,?,?)", tuple(row.values()))
+                self.s.db.commit()
+            self.watch[w] = row
+            self.cohort.setdefault(w, {"role": "builder", "coin": tag, "symbol": symbol, "note": row["note"]})
+            added += 1
+        self.stat["builder_coins"] += 1
+        self.stat["builder_wallets"] += added
+        self.stat["watched"] = len(self.watch)
+        return added
 
     def look(self, c, mc_usd: float | None) -> None:
         """Ask once per coin, from MC $DW_ASK_MC, for the creator's funder (the side thread answers)."""
@@ -178,7 +247,7 @@ class DevWatch:
                 self.stat["spam_off"] += 1
             return []
         src = f"{info.get('symbol') or (info.get('coin') or '')[:6]}"
-        if info.get("role") in ("cohort", "network") or (info.get("role") == "child" and how == "buy"):
+        if info.get("role") in ("cohort", "network", "builder") or (info.get("role") == "child" and how == "buy"):
             why = f"{HOW[how]}: {matched[:6]}… (nhóm {info.get('coin')}: {(info.get('note') or '')[:60]})"
         else:
             why = f"{HOW[how]}: {matched[:6]}… ({info.get('role') or '?'} của {src or 'coin đã gọi kèo'})"
@@ -205,6 +274,16 @@ class DevWatch:
 
     def run(self, stop: threading.Event) -> None:
         while not stop.is_set():
+            try:
+                b = self.bq.get_nowait()
+            except queue.Empty:
+                b = None
+            if b is not None:
+                try:
+                    self.builder_trace(*b)
+                except Exception as e:                           # RPC down: this launch is not traced
+                    self.stat["error"] = f"{type(e).__name__}: {str(e)[:80]}"
+                continue
             try:
                 mint, creator, sig = self.q.get(timeout=1)
             except queue.Empty:
@@ -264,7 +343,7 @@ class DevWatch:
                            "added_t": now, "status": "on", "note": note}
                     with self.s.lock:
                         self.s.db.execute("INSERT OR IGNORE INTO dev_watch VALUES (?,?,?,?,?,?,?)", tuple(row.values()))
-                        self.s.db.execute("INSERT OR IGNORE INTO dev_scan (wallet, depth) VALUES (?,?)", (dst, depth + 1))
+                        self.s.db.execute("INSERT OR IGNORE INTO dev_scan (wallet, depth, parent) VALUES (?,?,?)", (dst, depth + 1, w))
                     self.watch[dst] = row
                     self.cohort.setdefault(dst, {"role": "child", "coin": row["coin"], "symbol": row["symbol"], "note": note})
                     kids += 1

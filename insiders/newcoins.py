@@ -203,7 +203,7 @@ class SmartBook:
 class Coin:
     __slots__ = ("mint", "creator", "t0", "seen", "buyers", "smart", "keys", "first_buy", "signals", "dev_tokens", "dev_sold",
                  "create_slot", "slot_buyers", "early_buyers", "row", "dirty", "tx_buyers", "snipe5", "maxp", "minp", "last_t",
-                 "migrated", "obs", "hold", "vs", "scored", "fchk", "tr", "pb", "xs_done", "xs_n", "mdone", "dwq")
+                 "migrated", "obs", "hold", "vs", "scored", "fchk", "tr", "pb", "xs_done", "xs_n", "mdone", "dwq", "bgq")
 
     def __init__(self, row: dict):
         self.mint, self.creator, self.t0, self.row = row["mint"], row["creator"], row["t_create"], row
@@ -224,6 +224,7 @@ class Coin:
         self.pb, self.xs_done, self.xs_n = Pullback(), set(), 0
         self.mdone = False                                      # paper plan M: its one entry (or never) is decided
         self.dwq = False                                        # dev watch: the creator's funder was asked for
+        self.bgq = False                                        # dev watch: the group behind this launch was traced
 
 
 class Engine:
@@ -361,6 +362,8 @@ class Engine:
                     ncbot.xs_eval(self, db, c)
                 if c.row["platform"] == "pump.fun" and not c.dwq and self.sol_usd and c.row.get("mc_sol"):
                     self.dw.look(c, c.row["mc_sol"] * self.sol_usd)   # dev watch: who funded the creator
+                if c.row["platform"] == "pump.fun" and not c.bgq and self.sol_usd and c.row.get("mc_sol"):
+                    self.dw.builder_look(c, c.row["mc_sol"] * self.sol_usd, now)   # a big launch: trace its group
                 if c.row["platform"] == "pump.fun" and not c.mdone:
                     self.bot.m_look(db, c, now)                 # plan M: own X + MC $5-7K
                 if c.row["platform"] == "pump.fun" and not c.fchk and now >= c.t0 + ncbot.F_AGE_S:
