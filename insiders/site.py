@@ -77,7 +77,7 @@ def git_commit() -> str | None:
         return None
 
 
-def make_handler(svc: InsiderService, access_code: str | None, health: dict, callers=None, esm=None, nc=None):
+def make_handler(svc: InsiderService, access_code: str | None, health: dict, callers=None, esm=None, nc=None, pons=None):
     class H(BaseHTTPRequestHandler):
         server_version = "insiders"
         protocol_version = "HTTP/1.1"                       # keep-alive: every response sets Content-Length
@@ -239,6 +239,9 @@ def make_handler(svc: InsiderService, access_code: str | None, health: dict, cal
                 if callers is not None:                       # Smart Caller Hunter: counts only
                     h["callers"] = callers.health()
                 return self._json(200, h)
+            if path in ("/pons", "/pons/"):                       # Pons paper bot page (data via /api/pons)
+                from insiders.ponsbot import PAGE as PONS_PAGE
+                return self._send(200, "text/html; charset=utf-8", PONS_PAGE.encode())
             if path == "/callers":
                 self.send_response(301)
                 self.send_header("Location", "/callers/")
@@ -281,6 +284,8 @@ def make_handler(svc: InsiderService, access_code: str | None, health: dict, cal
                 from urllib.parse import urlsplit
                 res = callers.get(path, urlsplit(self.path).query)
                 return self._json(*res) if res else self._json(404, {"error": "route"})
+            if path == "/api/pons":
+                return self._json(200, pons.summary()) if pons is not None else self._json(404, {"error": "pons off"})
             if path.startswith("/api/nc/"):
                 return self._json(*nc_get(nc, esm, path, self.path))
             if path.startswith("/api/insiders/esm/"):
@@ -1110,7 +1115,12 @@ def serve(host: str = "127.0.0.1", port: int = 8780, watch: bool = True, svc: In
     if started and (sdir / "insiders_track.db").exists():      # the WAL guard: dumps stacks / restarts before a full disk
         from insiders import dbwatch
         health["walguard"] = (lambda g: g.stat if g else None)(dbwatch.start(sdir / "insiders_track.db"))
-    httpd = ThreadingHTTPServer((host, port), make_handler(svc, code, health, callers, esm, nc))
+    pons = None
+    if started:                                               # Pons paper bot (Robinhood Chain): its own file, paper only
+        from insiders import ponsbot
+        pons = ponsbot.start(sdir)
+        health["pons"] = pons.stat if pons else None
+    httpd = ThreadingHTTPServer((host, port), make_handler(svc, code, health, callers, esm, nc, pons))
     print(f"[insiders] http://{host}:{port} · state {sdir} (durable {durable}) · watch {bool(started)}", flush=True)
     return httpd
 
