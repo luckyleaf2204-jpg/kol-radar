@@ -15,7 +15,7 @@ out to make junk coins (>= SPAM_MIN coins in SPAM_WINDOW_S, >= SPAM_DEAD of them
 2026-11-28 (the owner expects the old groups to launch again around 1 Dec): every wallet of the research cohorts
 COHORTS (table `wallets`, read only - the cohorts themselves are never changed) is watched too (role "cohort"), for
 both paths above, and for a third one:
-  - "buy": a cohort wallet buys >= COHORT_MIN_SOL within COHORT_EARLY_S of the coin's creation (their bundle /
+  - "buy": a cohort wallet buys >= COHORT_MIN_USD (owner: smaller buys are tests / dust) within COHORT_EARLY_S of the coin's creation (their bundle /
     launch wallets). Wallets that bought > COHORT_FREQ_MAX coins in the last 24 h are skipped there (bots / traders)."""
 from __future__ import annotations
 
@@ -35,7 +35,8 @@ SEED = Path(__file__).with_name("devwatch_seed.json")
 HOW = {"creator": "dev cũ dùng lại ví", "funded": "ví mới do ví cũ cấp tiền", "buy": "ví nhóm cũ mua ngay lúc mở"}
 COHORTS = ("DEPTH", "STANK", "INSIDERS")
 COHORT_SKIP_SOURCES = ("successor:deposit",)                    # exchange deposit addresses: not a person
-COHORT_EARLY_S, COHORT_MIN_SOL, COHORT_FREQ_MAX = 120.0, 0.05, 10
+COHORT_EARLY_S, COHORT_MIN_USD, COHORT_FREQ_MAX = 120.0, 15.0, 10
+COHORT_MIN_SOL = 0.1                                            # used while the SOL price is not known yet
 
 
 class DevWatch:
@@ -107,7 +108,9 @@ class DevWatch:
         seen.setdefault(c.mint, t)
         for m in [m for m, x in seen.items() if x < now - 86400]:
             del seen[m]
-        if t - c.t0 > COHORT_EARLY_S or sol < COHORT_MIN_SOL or len(seen) > COHORT_FREQ_MAX:
+        px = engine.sol_usd
+        small = sol * px < COHORT_MIN_USD if px else sol < COHORT_MIN_SOL
+        if t - c.t0 > COHORT_EARLY_S or small or len(seen) > COHORT_FREQ_MAX:
             return []
         return self._hit(engine, db, c, w, "buy", now)
 
