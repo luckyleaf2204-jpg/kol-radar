@@ -161,3 +161,73 @@ def test_a_busy_group_wallet_does_not_fire(tmp_path):
     e.put("b", 102, logs(trade(BUNDLER, 2.0, 1, vsol=vs, vtok=k // vs)), T0 + 5)
     e.step(drain(e))
     assert st.q("SELECT * FROM dev_hit") == []
+
+
+class SendRpc:
+    """A fake RPC for the child scan: each wallet has its transactions [(sig, block_time, [(destination, sol)])]."""
+
+    def __init__(self, txs):
+        self.txs, self.calls = txs, []
+
+    def __call__(self, method, params):
+        self.calls.append(method)
+        if method == "getSignaturesForAddress":
+            w, p = params
+            out = []
+            for sig, bt, _ in self.txs.get(w, []):
+                if sig == p.get("until"):
+                    break
+                out.append({"signature": sig, "blockTime": bt, "err": None})
+            return out[:p["limit"]]
+        for w, txs in self.txs.items():
+            for sig, bt, sends in txs:
+                if sig == params[0]:
+                    return {"transaction": {"message": {"instructions": [
+                        {"program": "system", "parsed": {"type": "transfer", "info": {"source": w, "destination": d, "lamports": int(s * 1e9)}}}
+                        for d, s in sends]}}, "meta": {}}
+        return {}
+
+
+KID = "3Kz9TLYnrQkVBqtqUqfFm7nKzMfmZbZPj8CAd5ZPLy3K"
+KID2 = "8FE27ioQh3T7o22QsYVT5Re8NnHFqmFNbdqwiF3mPJ4h"
+
+
+def test_children_of_a_watched_wallet_are_found_and_watched(tmp_path):
+    st, e = eng(tmp_path)
+    e.sol_usd = 250.0
+    watch(e, st, NEWDEV, role="network")
+    rpc = SendRpc({NEWDEV: [("s2", T0 - 60, [(KID, 2.0), (KID2, 0.01)]), ("s1", T0 - 3600, [])]})
+    e.dw.rpc = rpc
+    e.dw.now = lambda: T0
+    assert e.dw.scan_one(NEWDEV, 0, T0) == 1                              # 2 SOL out: a child; 0.01 SOL: dust, no
+    assert KID in e.dw.watch and KID2 not in e.dw.watch and KID in e.dw.cohort
+    row = st.q("SELECT * FROM dev_watch WHERE wallet=?", (KID,))[0]
+    assert row["role"] == "child" and "nhận 2.00 SOL" in row["note"] and "tầng 1" in row["note"]
+    assert st.q("SELECT depth FROM dev_scan WHERE wallet=?", (KID,))[0]["depth"] == 1
+    n = len(rpc.calls)
+    assert e.dw.scan_one(NEWDEV, 0, T0 + 10) == 0 and rpc.calls[n:] == ["getSignaturesForAddress"]   # only what is new
+    e.put("c", 100, logs(create()), T0 + 1)                               # the child creates a coin? no - it BUYS at launch
+    vs, k = 30_000_000_000, 30_000_000_000 * 1_073_000_000_000_000
+    e.put("b", 101, logs(trade(KID, 1.5, 1, vsol=vs, vtok=k // vs)), T0 + 4)
+    e.step(drain(e))
+    hit = st.q("SELECT * FROM dev_hit")
+    assert len(hit) == 1 and hit[0]["how"] == "buy" and hit[0]["matched"] == KID
+
+
+def test_a_busy_wallet_is_not_scanned_for_children(tmp_path):
+    st, e = eng(tmp_path)
+    watch(e, st, NEWDEV, role="network")
+    txs = [(f"s{i}", T0 - i * 60, [(KID, 1.0)]) for i in range(DW.SCAN_SIGS)]   # 25 transactions in 25 minutes
+    e.dw.rpc = SendRpc({NEWDEV: txs})
+    assert e.dw.scan_one(NEWDEV, 0, T0) == 0 and KID not in e.dw.watch
+    assert st.q("SELECT busy FROM dev_scan WHERE wallet=?", (NEWDEV,))[0]["busy"] == 1
+    assert e.dw.scan_round() == 0                                          # a child of depth KID_DEPTH is not scanned either
+
+
+def test_the_old_network_file_is_loaded_without_hubs_or_bots(tmp_path):
+    d = json.loads(DW.NETWORK.read_text(encoding="utf-8"))
+    ws = set(d["wallets"])
+    assert len(ws) > 1000 and not ws & DW.BOTS and not ws & DW.HUBS and not ws & set(d["dropped"])
+    st, e = eng(tmp_path)
+    n = st.q("SELECT COUNT(*) AS n FROM dev_watch WHERE role='network'")[0]["n"]
+    assert e.dw.stat["cohort"] >= len(ws) and len(ws) - 60 <= n <= len(ws)   # a few already watched as dev-seed wallets

@@ -274,6 +274,11 @@ MIGRATIONS = [
         mint TEXT PRIMARY KEY, symbol TEXT, t REAL, creator TEXT, matched TEXT, how TEXT, mc_usd REAL, note TEXT);
     CREATE INDEX IF NOT EXISTS dh_t ON dev_hit (t);
     """,
+    # v14 (2026-11-28): dev watch finds the CHILD wallets of the watched ones (SOL they send out). New table only.
+    """
+    CREATE TABLE IF NOT EXISTS dev_scan (
+        wallet TEXT PRIMARY KEY, depth INTEGER, last_sig TEXT, last_t REAL, busy INTEGER DEFAULT 0, kids INTEGER DEFAULT 0);
+    """,
 ]
 
 

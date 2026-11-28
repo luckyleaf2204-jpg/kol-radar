@@ -16,7 +16,15 @@ out to make junk coins (>= SPAM_MIN coins in SPAM_WINDOW_S, >= SPAM_DEAD of them
 COHORTS (table `wallets`, read only - the cohorts themselves are never changed) is watched too (role "cohort"), for
 both paths above, and for a third one:
   - "buy": a cohort wallet buys >= COHORT_MIN_SOL (owner: smaller buys are tests / dust) within COHORT_EARLY_S of the coin's creation (their bundle /
-    launch wallets). Wallets that bought > COHORT_FREQ_MAX coins in the last 24 h are skipped there (bots / traders)."""
+    launch wallets). Wallets that bought > COHORT_FREQ_MAX coins in the last 24 h are skipped there (bots / traders).
+The old research network (insiders/devwatch_network.json from insiders/result.json, ~1,250 wallets: funding trees 8
+hops deep, linked / external / holders, repeat early buyers, entities; hubs and exchanges dropped) is watched the same
+way (role "network").
+
+Children (owner, same day): a side thread scans the SOL each watched wallet SENDS (every SCAN_EVERY_S): a transfer
+>= KID_MIN_SOL to a wallet not watched yet adds it ("child", depth + 1, up to KID_DEPTH), so a fresh wallet the group
+funds is caught when it creates or buys. Wallets with >= BUSY_PER_DAY transactions a day are not scanned (traders /
+bots: their transfers are not a group's), nor exchange / hub wallets."""
 from __future__ import annotations
 
 import json
@@ -32,6 +40,9 @@ HUBS = frozenset({"5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9"})   # funded 7 
 SPAM_MIN, SPAM_DEAD, SPAM_DEAD_MC_SOL, SPAM_WINDOW_S = 3, 0.7, 40.0, 48 * 3600
 DW_ASK_MC = 4_000.0                                             # USD MC from which the creator's funder is looked up
 SEED = Path(__file__).with_name("devwatch_seed.json")
+NETWORK = Path(__file__).with_name("devwatch_network.json")
+SCAN_EVERY_S, SCAN_SIGS, SCAN_BACK_S = 2 * 3600, 25, 7 * 86400
+KID_MIN_SOL, KID_DEPTH, KIDS_MAX, BUSY_PER_DAY = 0.1, 2, 5000, 25
 HOW = {"creator": "dev cũ dùng lại ví", "funded": "ví mới do ví cũ cấp tiền", "buy": "ví nhóm cũ mua ngay lúc mở"}
 COHORTS = ("DEPTH", "STANK", "INSIDERS")
 COHORT_SKIP_SOURCES = ("successor:deposit",)                    # exchange deposit addresses: not a person
@@ -39,13 +50,15 @@ COHORT_EARLY_S, COHORT_MIN_SOL, COHORT_FREQ_MAX = 120.0, 1.0, 10      # owner 20
 
 
 class DevWatch:
-    def __init__(self, store, rpc=None, seed: Path | None = SEED, now=time.time):
+    def __init__(self, store, rpc=None, seed: Path | None = SEED, now=time.time, network: Path | None = NETWORK):
         from insiders.ncbot import FundCheck
         self.s, self.now = store, now
         self.fc = FundCheck(rpc)                                # its funder() / is_busy() only, not its thread
         self.q: queue.Queue = queue.Queue(maxsize=2000)
         self.res: dict[str, dict] = {}                          # mint -> {"matched", "how"} found by the side thread
-        self.stat = {"watched": 0, "asked": 0, "checked": 0, "hits": 0, "spam_off": 0, "error": None}
+        self.stat = {"watched": 0, "asked": 0, "checked": 0, "hits": 0, "spam_off": 0, "error": None,
+                     "kids": 0, "kids_found": 0, "scanned": 0, "scan_round": 0, "scan_error": None}
+        self.network = network
         self.watch: dict[str, dict] = {}
         self.freq: dict[str, dict] = {}                         # cohort wallet -> {mint: t of its first buy} (24 h)
         self.cohort: dict[str, dict] = {}                       # cohort wallet -> {"role", "coin", "note"} (whatever its watch role)
@@ -81,9 +94,20 @@ class DevWatch:
                 self.s.db.execute("INSERT OR IGNORE INTO dev_watch VALUES (?,?,?,?,?,'on',?)",
                                   (w, "cohort", r[1], r[1], self.now(), src[:120]))
                 self.cohort[w] = {"role": "cohort", "coin": r[1], "symbol": r[1], "note": src[:120]}
+            if self.network and Path(self.network).exists():      # the old research network
+                d = json.loads(Path(self.network).read_text(encoding="utf-8"))
+                for w, x in (d.get("wallets") or {}).items():
+                    if w in BOTS or w in HUBS:
+                        continue
+                    note = "; ".join(x.get("src") or [])[:120]
+                    self.s.db.execute("INSERT OR IGNORE INTO dev_watch VALUES (?,?,?,?,?,'on',?)",
+                                      (w, "network", "mạng cũ", "mạng cũ", d.get("built_at") or 0, note))
+                    self.cohort.setdefault(w, {"role": "network", "coin": "mạng cũ", "symbol": "mạng cũ", "note": note})
             self.s.db.commit()
             for r in self.s.db.execute("SELECT * FROM dev_watch WHERE status='on'"):
                 self.watch[r["wallet"]] = dict(r)
+                if r["role"] == "child" and str(r["note"] or "").startswith("nhận "):
+                    self.cohort.setdefault(r["wallet"], {"role": "child", "coin": r["coin"], "symbol": r["symbol"], "note": r["note"]})
             coh = list(self.cohort)
             if coh:                                              # how busy each cohort wallet was in the last 24 h
                 for w, m, t in self.s.db.execute(f"SELECT wallet, mint, MIN(t) FROM nc_trade WHERE buy=1 AND t>=? AND wallet IN "
@@ -91,6 +115,7 @@ class DevWatch:
                     self.freq.setdefault(w, {})[m] = t
         self.stat["watched"] = len(self.watch)
         self.stat["cohort"] = len(self.cohort)
+        self.stat["kids"] = sum(1 for r in self.watch.values() if r.get("role") == "child")
 
     # -- engine thread
     def on_create(self, engine, db, c, now: float) -> list:
@@ -153,7 +178,7 @@ class DevWatch:
                 self.stat["spam_off"] += 1
             return []
         src = f"{info.get('symbol') or (info.get('coin') or '')[:6]}"
-        if info.get("role") == "cohort":
+        if info.get("role") in ("cohort", "network") or (info.get("role") == "child" and how == "buy"):
             why = f"{HOW[how]}: {matched[:6]}… (nhóm {info.get('coin')}: {(info.get('note') or '')[:60]})"
         else:
             why = f"{HOW[how]}: {matched[:6]}… ({info.get('role') or '?'} của {src or 'coin đã gọi kèo'})"
@@ -194,6 +219,90 @@ class DevWatch:
             self.stat["checked"] += 1
             if len(self.fc.cache) > 20000:
                 self.fc.cache.clear()
+
+    # -- side thread: children (the SOL a watched wallet sends out)
+    def _sent(self, w: str, sig: str) -> list:
+        try:
+            tx = self.fc._call("getTransaction", [sig, {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 0}]) or {}
+        except RuntimeError:
+            return []
+        ins = list((tx.get("transaction") or {}).get("message", {}).get("instructions") or [])
+        for inner in (tx.get("meta") or {}).get("innerInstructions") or []:
+            ins += inner.get("instructions") or []
+        out = []
+        for i in ins:
+            pr = i.get("parsed") if isinstance(i, dict) else None
+            if not isinstance(pr, dict) or i.get("program") != "system" or pr.get("type") != "transfer":
+                continue
+            info = pr.get("info") or {}
+            if info.get("source") == w and info.get("destination") not in (None, w):
+                out.append((info["destination"], (info.get("lamports") or 0) / 1e9))
+        return out
+
+    def scan_one(self, w: str, depth: int, now: float) -> int:
+        """New transactions of one watched wallet since the last scan; returns the children added."""
+        with self.s.lock:
+            r = self.s.db.execute("SELECT * FROM dev_scan WHERE wallet=?", (w,)).fetchone()
+        if r is not None and r["busy"]:
+            return 0
+        p = {"limit": SCAN_SIGS, **({"until": r["last_sig"]} if r is not None and r["last_sig"] else {})}
+        sigs = self.fc._call("getSignaturesForAddress", [w, p]) or []
+        busy = 0
+        if len(sigs) >= SCAN_SIGS and sigs[-1].get("blockTime") and now - sigs[-1]["blockTime"] < 86400 * SCAN_SIGS / BUSY_PER_DAY:
+            busy = 1                                              # >= BUSY_PER_DAY transactions a day: a trader / bot
+        kids = 0
+        if not busy:
+            for x in sigs:
+                if x.get("err") or (x.get("blockTime") or now) < now - SCAN_BACK_S:
+                    continue
+                for dst, sol in self._sent(w, x["signature"]):
+                    if sol < KID_MIN_SOL or dst in self.watch or dst in BOTS or dst in HUBS or self.stat["kids"] >= KIDS_MAX:
+                        continue
+                    parent = self.watch.get(w) or {}
+                    note = f"nhận {sol:.2f} SOL từ {w[:6]}… (tầng {depth + 1}, {parent.get('coin') or parent.get('symbol') or '?'})"
+                    row = {"wallet": dst, "role": "child", "coin": parent.get("coin"), "symbol": parent.get("symbol"),
+                           "added_t": now, "status": "on", "note": note}
+                    with self.s.lock:
+                        self.s.db.execute("INSERT OR IGNORE INTO dev_watch VALUES (?,?,?,?,?,?,?)", tuple(row.values()))
+                        self.s.db.execute("INSERT OR IGNORE INTO dev_scan (wallet, depth) VALUES (?,?)", (dst, depth + 1))
+                    self.watch[dst] = row
+                    self.cohort.setdefault(dst, {"role": "child", "coin": row["coin"], "symbol": row["symbol"], "note": note})
+                    kids += 1
+                    self.stat["kids"] += 1
+                    self.stat["kids_found"] += 1
+        last = sigs[0]["signature"] if sigs else (r["last_sig"] if r is not None else None)
+        with self.s.lock:
+            self.s.db.execute("INSERT INTO dev_scan (wallet, depth, last_sig, last_t, busy, kids) VALUES (?,?,?,?,?,?) "
+                              "ON CONFLICT(wallet) DO UPDATE SET last_sig=excluded.last_sig, last_t=excluded.last_t, "
+                              "busy=excluded.busy, kids=dev_scan.kids + excluded.kids", (w, depth, last, now, busy, kids))
+            self.s.db.commit()
+        return kids
+
+    def scan_round(self, stop=None) -> int:
+        now, kids = self.now(), 0
+        with self.s.lock:
+            depth = {r["wallet"]: r["depth"] for r in self.s.db.execute("SELECT wallet, depth FROM dev_scan")}
+        for w, row in list(self.watch.items()):
+            if stop is not None and stop.is_set():
+                break
+            d = depth.get(w) or 0
+            if d >= KID_DEPTH or w in BOTS or w in HUBS or row.get("status") != "on":
+                continue
+            try:
+                kids += self.scan_one(w, d, now)
+                self.stat["scan_error"] = None
+            except Exception as e:                               # one wallet failing never stops the round
+                self.stat["scan_error"] = f"{type(e).__name__}: {str(e)[:80]}"
+            self.stat["scanned"] += 1
+        self.stat["scan_round"] += 1
+        return kids
+
+    def run_scan(self, stop: threading.Event) -> None:
+        stop.wait(120)                                           # let the stream and the funder lookups start first
+        while not stop.is_set():
+            if self.rpc is not None:
+                self.scan_round(stop)
+            stop.wait(SCAN_EVERY_S)
 
 
 def hits(store, limit: int = 100) -> dict:

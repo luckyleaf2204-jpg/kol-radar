@@ -743,6 +743,7 @@ def open_newcoins(sdir: Path, on: bool):
     threading.Thread(target=eng.bot.fund.run, args=(stop,), daemon=True, name="paper-fundcheck").start()
     eng.dw.rpc = Rpc(url=f"https://mainnet.helius-rpc.com/?api-key={key}", gap_s=0.1) if key else Rpc(gap_s=0.5)
     threading.Thread(target=eng.dw.run, args=(stop,), daemon=True, name="devwatch").start()      # dev watch: funders
+    threading.Thread(target=eng.dw.run_scan, args=(stop,), daemon=True, name="devwatch-kids").start()   # their children
     threading.Thread(target=eng.grad.run, args=(stop,), daemon=True, name="gradwatch").start()   # prices after graduation
     eng.live = start_livebot(sdir, eng, stop)
     threading.Thread(target=stream.run_forever, args=(stop,), daemon=True, name="nc-stream").start()
