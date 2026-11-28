@@ -123,6 +123,32 @@ def x_check(f: dict, plan: str = "X") -> list[str]:
     return out + _common_out(f)
 
 
+# XB (2026-11-28, tools/x_traits.py): at the FIRST moment of age 60..180 s with net 15 s > 0, >= 5 independent buyers
+# and >= 2 real SOL ("loose X"), enter only when few buys are dust (< DUST_SOL; bots) and new buyers keep coming.
+# Measured on ~13 h of trades: train +15.5 % (without top 3 +9.3 %, n 147), test +19.2 % (+6.5 %, n 97). Unproven.
+XB_FROM, XB_TO, DUST_SOL, XB_DUST_MAX, XB_NEW_MIN = 60, 180, 0.05, 0.16, 5
+
+
+def dust_share(trades: list, t: float) -> float:
+    """Part of the (non-dev) buys up to t smaller than DUST_SOL."""
+    b = [x[3] for x in trades if x[0] <= t and x[2] and not x[7]]
+    return sum(v < DUST_SOL for v in b) / len(b) if b else 1.0
+
+
+def xb_loose(f: dict) -> bool:
+    return f["w"]["15"]["net"] > 0 and f["independent"] >= 5 and f["real_sol"] >= MIN_REAL_SOL
+
+
+def xb_check(f: dict, trades: list) -> list[str]:
+    """XB at the first loose-X moment: [] = enter, else why not (no second chance on that coin)."""
+    out, d = [], dust_share(trades, f["t"])
+    if d >= XB_DUST_MAX:
+        out.append(f"{d:.0%} lệnh mua là bụi < {DUST_SOL} SOL")
+    if f["w"]["15"]["new"] < XB_NEW_MIN:
+        out.append(f"{f['w']['15']['new']} người mua mới 15 giây")
+    return out
+
+
 class Pullback:
     """Plan S state of one coin: the peak of the current run and the low of its pullback."""
 

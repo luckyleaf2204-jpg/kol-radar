@@ -83,6 +83,8 @@ CONFIGS = {                                                    # exit plans; A, 
           "label": "Early Flow: 60-120 giây, net flow dương 2 cửa sổ 15s, ≥5 ví độc lập, người mua mới tăng · thoát như F"},
     "X2": {"sl": 0.30, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "xs",
            "label": "biến thể X: 60-180 giây, ≥12 ví độc lập, 1 ví ≤20% lực mua, không dựng (≤x1.3/30s, ≤x3 từ đầu) · cắt -30% · còn lại như X"},
+    "XB": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "xs",
+           "label": "X lỏng (60-180 giây, net 15s dương, ≥5 ví độc lập) + < 16% lệnh mua là bụi < 0.05 SOL + ≥5 người mua mới 15s · thoát như X"},
     "S": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "xs",
           "label": "First Pullback: phút 2-5, nhịp tăng đầu rồi điều chỉnh 10-25%, lực mua quay lại, vượt đỉnh nhịp hồi · thoát như F"},
     "XS": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "xs",
@@ -100,7 +102,7 @@ CONFIGS = {                                                    # exit plans; A, 
 OPEN_PLANS = ("E", "B", "DD")
 # plans that still OPEN new paper positions (2026-11-28: the owner kept only X, plus the rare dev watch W); positions
 # already open run to their exit. NC_PLANS="E,B,..." brings others back.
-ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,X2,W").split(",") if x.strip())
+ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,X2,XB,W").split(",") if x.strip())
 DD_MC_USD = float(os.environ.get("NC_DD_MC_USD") or 10_000)
 DD_SNIPER_WALLETS, DD_SNIPER_SHARE, DD_SNIPER_MIN = 2, 0.03, 0.001   # >= 2 wallets each holding >= 0.1 %, together >= 3 %
 DD_WAIT_S, DD_META_S = 1800, 25                                 # longest wait for the snipers; for the metadata / X check
@@ -108,8 +110,8 @@ DD_X_MIN_DAYS, DD_X_MIN_TWEETS = 30, 20
 F_AGE_S, F_ALIVE_S = 45, 60                                     # F: age of the check; a trade in the last 60 s = still alive
 F_MC_LO, F_MC_HI = 6_000.0, 10_000.0
 F_LATENCY_S = float(os.environ.get("NC_F_LATENCY_S") or 3)
-XS_PLANS = ("X", "X2", "S")                                           # the rules judged per coin (insiders.flow)
-FUND_PLANS = ("X", "X2", "S", "XS", "XSF")                             # positions that wait for the funding check
+XS_PLANS = ("X", "X2", "XB", "S")                                           # the rules judged per coin (insiders.flow)
+FUND_PLANS = ("X", "X2", "XB", "S", "XS", "XSF")                             # positions that wait for the funding check
 M_MC_LO, M_MC_HI, M_PEAK_MAX, M_MAX_AGE_S, M_ASK_MC = 5_000.0, 7_000.0, 10_000.0, 3600, 4_000.0
 XS_FUND_WAIT_S = 20                                             # longest wait for the funding check of the top buyers
 
@@ -341,7 +343,7 @@ def xs_eval(engine, db, c) -> None:
             c.xs_done.add(plan)                                  # not running: not judged
             continue
         r = FL.X_RULES.get(plan)
-        lo, hi = (r["lo"], r["hi"]) if r else (FL.S_FROM, FL.S_TO)
+        lo, hi = (r["lo"], r["hi"]) if r else (FL.XB_FROM, FL.XB_TO) if plan == "XB" else (FL.S_FROM, FL.S_TO)
         if age > hi:
             c.xs_done.add(plan)
             if plan == "S":
@@ -350,7 +352,13 @@ def xs_eval(engine, db, c) -> None:
         if age < lo:
             continue
         f = FL.features(c.tr, c.t0, c.create_slot, t)
-        why = FL.x_check(f, plan) if r else FL.s_check(f, c.pb, c.tr)
+        if plan == "XB":
+            if not FL.xb_loose(f):
+                continue
+            c.xs_done.add(plan)                                  # judged once, at the first loose-X moment
+            why = FL.xb_check(f, c.tr)
+        else:
+            why = FL.x_check(f, plan) if r else FL.s_check(f, c.pb, c.tr)
         if why:
             continue
         c.xs_done.add(plan)

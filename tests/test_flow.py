@@ -139,7 +139,7 @@ def test_xs_takes_x_first_then_s_only_on_coins_x_did_not_take(monkeypatch):
     eng_ = NS(bot=bot, now=lambda: 0)
     monkeypatch.setattr(F, "x_check", lambda f, plan="X": [])
     monkeypatch.setattr(F, "s_check", lambda f, pb, trs: [])
-    monkeypatch.setattr(B, "ACTIVE", frozenset({"X", "S", "XS", "XSF"}))      # X2 judged on its own (test_x2_...)
+    monkeypatch.setattr(B, "ACTIVE", frozenset({"X", "S", "XS", "XSF"}))      # X2 / XB judged on its own (test_x2_...)
 
     def coin(mint, age, done=()):
         return NS(mint=mint, t0=T0, create_slot=SLOT, pb=F.Pullback(), xs_done=set(done),
@@ -168,3 +168,14 @@ def test_x2_is_x_with_stricter_numbers():
     late = dict(f, age=150)
     assert F.x_check(late) and F.x_check(late, "X2") == []               # X2 still looks at 120-180 s
     assert B.CONFIGS["X2"]["sl"] == 0.30 and "X2" in B.FUND_PLANS and "X2" in B.XS_PLANS
+
+
+def test_xb_wants_few_dust_buys_and_new_buyers_judged_once():
+    trs = [x for x in flowing() if x[0] - T0 <= 65]
+    f = F.features(trs, T0, SLOT, trs[-1][0])
+    assert F.xb_loose(f) and F.dust_share(trs, f["t"]) == 0.0
+    assert F.xb_check(dict(f, w=dict(f["w"], **{"15": dict(f["w"]["15"], new=5)})), trs) == []
+    bots = trs + [tr(64 + i / 100, f"bot{i}", 1, 0.01, trs[-1][5]) for i in range(20)]
+    assert any("bụi" in w for w in F.xb_check(dict(f, t=bots[-1][0]), bots))                  # 20 dust buys of 0.01 SOL: no
+    assert any("người mua mới" in w for w in F.xb_check(dict(f, w=dict(f["w"], **{"15": dict(f["w"]["15"], new=2)})), trs))
+    assert "XB" in B.XS_PLANS and "XB" in B.FUND_PLANS and B.CONFIGS["XB"]["sl"] == 0.20
