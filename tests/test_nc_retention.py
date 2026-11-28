@@ -16,7 +16,7 @@ def test_retention_in_batches_keeps_smart_and_recent_and_drops_quiet_coins(tmp_p
     st.db.execute("INSERT INTO nc_signal (mint, kind, t) VALUES ('q', 'NEW', 0)")
     st.db.commit()
     e = Engine(st, now=lambda: NOW)
-    monkeypatch.setattr(Engine, "RET_BATCH", 5000)
+    monkeypatch.setattr(Engine, "RET_SPAN", 5000)
     taken = []
     real = st.lock
 

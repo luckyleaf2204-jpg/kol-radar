@@ -615,7 +615,7 @@ class Engine:
         db.execute(f"INSERT OR REPLACE INTO nc_coin ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", tuple(r.get(k) for k in cols))
         c.dirty = False
 
-    RET_BATCH = 1000
+    RET_SPAN = 5000
 
     def retention(self, now: float) -> None:
         """Bounded disk: raw trades kept KEEP_TRADES_S (Smart Money trades forever); quiet coins (< 3 buyers, NEW only)
@@ -626,15 +626,19 @@ class Engine:
         self.last_retention = now
         cut = now - KEEP_TRADES_S
         n_tr = 0
-        while True:
+        with self.s.lock:
+            lo, top = self.s.db.execute("SELECT MIN(rowid), MAX(rowid) FROM nc_trade").fetchone()
+        while lo is not None and lo <= top:                      # rowid ranges: each step reads RET_SPAN rows only
+            hi = lo + self.RET_SPAN - 1                          # (a LIMIT query re-read the kept Smart Money rows each time)
             with self.s.lock:
-                cur = self.s.db.execute("DELETE FROM nc_trade WHERE rowid IN (SELECT rowid FROM nc_trade WHERE t < ? AND smart=0 "
-                                        "LIMIT ?)", (cut, self.RET_BATCH))
+                cur = self.s.db.execute("DELETE FROM nc_trade WHERE rowid BETWEEN ? AND ? AND t < ? AND smart=0", (lo, hi, cut))
+                newest = self.s.db.execute("SELECT MAX(t) FROM nc_trade WHERE rowid BETWEEN ? AND ?", (lo, hi)).fetchone()[0]
                 self.s.db.commit()
             n_tr += cur.rowcount
-            if cur.rowcount < self.RET_BATCH:
+            if newest is not None and newest > cut + 600:       # rows are stored in time order: the rest is newer
                 break
-            time.sleep(0.2)                                     # the page and the stream get the lock in between
+            lo = hi + 1
+            time.sleep(0.05 if cur.rowcount < 100 else 0.2)     # the page and the stream get the lock in between
         with self.s.lock:
             old = [r[0] for r in self.s.db.execute("SELECT mint FROM nc_coin WHERE t_create < ? AND buyers < 3 AND signals = '[\"NEW\"]'",
                                                    (now - KEEP_QUIET_COINS_S,))]
