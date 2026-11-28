@@ -177,10 +177,15 @@ class DevWatch:
         """Side thread: the group behind one launch joins the watch (role 'builder'); returns the wallets added."""
         now, added = self.now(), 0
         tag = f"{symbol or mint[:6]} (MC ${mc_usd / 1000:.0f}K)"
-        with self.s.lock:
-            busy = {w for (w,) in self.s.db.execute(
-                "SELECT wallet FROM nc_trade WHERE buy=1 AND t>=? GROUP BY wallet HAVING COUNT(DISTINCT mint) > ?",
-                (now - 86400, BUILDER_BUSY_COINS))}
+        busy = set()                                            # per wallet on the (wallet, t) index: a GROUP BY over all
+        for w, _sig, _role in ws:                               # of nc_trade held the store lock for minutes (2026-11-28)
+            if not w:
+                continue
+            with self.s.lock:
+                n = self.s.db.execute("SELECT COUNT(DISTINCT mint) FROM nc_trade WHERE wallet=? AND t>=? AND buy=1",
+                                      (w, now - 86400)).fetchone()[0]
+            if n > BUILDER_BUSY_COINS:
+                busy.add(w)
         group = []
         for w, sig, role in ws:
             if not w or (role == "ví bundle" and w in busy):
