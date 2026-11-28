@@ -1107,6 +1107,9 @@ def serve(host: str = "127.0.0.1", port: int = 8780, watch: bool = True, svc: In
         eng.balances = Balances(Store(sdir / "insiders_track.db"), lambda: list(eng.book.smart), Rpc(gap_s=0.3),
                                 sol_usd=lambda: eng.sol_usd)
         threading.Thread(target=eng.balances.run_forever, args=(threading.Event(),), daemon=True, name="balances").start()
+    if started and (sdir / "insiders_track.db").exists():      # the WAL guard: dumps stacks / restarts before a full disk
+        from insiders import dbwatch
+        health["walguard"] = (lambda g: g.stat if g else None)(dbwatch.start(sdir / "insiders_track.db"))
     httpd = ThreadingHTTPServer((host, port), make_handler(svc, code, health, callers, esm, nc))
     print(f"[insiders] http://{host}:{port} · state {sdir} (durable {durable}) · watch {bool(started)}", flush=True)
     return httpd
