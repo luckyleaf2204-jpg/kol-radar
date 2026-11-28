@@ -137,8 +137,9 @@ def test_xs_takes_x_first_then_s_only_on_coins_x_did_not_take(monkeypatch):
     calls = []
     bot = NS(sol_usd=lambda: 250.0, open_xs=lambda db, c, plans, now, note, buys: calls.append((c.mint, list(plans))))
     eng_ = NS(bot=bot, now=lambda: 0)
-    monkeypatch.setattr(F, "x_check", lambda f: [])
+    monkeypatch.setattr(F, "x_check", lambda f, plan="X": [])
     monkeypatch.setattr(F, "s_check", lambda f, pb, trs: [])
+    monkeypatch.setattr(B, "ACTIVE", frozenset({"X", "S", "XS", "XSF"}))      # X2 judged on its own (test_x2_...)
 
     def coin(mint, age, done=()):
         return NS(mint=mint, t0=T0, create_slot=SLOT, pb=F.Pullback(), xs_done=set(done),
@@ -154,3 +155,16 @@ def test_xs_takes_x_first_then_s_only_on_coins_x_did_not_take(monkeypatch):
     c.tr[-1] = tr(70, "a", 1, 0.5, 3e-8)                                  # MC 30 SOL x 250 = 7.5K: F's band
     B.xs_eval(eng_, None, c)
     assert calls[-1] == ("C", ["X", "XS", "XSF"])
+
+
+def test_x2_is_x_with_stricter_numbers():
+    trs = [x for x in flowing() if x[0] - T0 <= 65]
+    f = F.features(trs, T0, SLOT, trs[-1][0])
+    assert F.x_check(f) == [] and F.x_check(f, "X2") == []               # many independent buyers, a slow rise: both
+    few = dict(f, independent=6)
+    assert F.x_check(few) == [] and any("ví mua độc lập" in w for w in F.x_check(few, "X2"))
+    steep = dict(f, rise_30=1.45)
+    assert F.x_check(steep) == [] and "giá tăng dựng đứng" in F.x_check(steep, "X2")
+    late = dict(f, age=150)
+    assert F.x_check(late) and F.x_check(late, "X2") == []               # X2 still looks at 120-180 s
+    assert B.CONFIGS["X2"]["sl"] == 0.30 and "X2" in B.FUND_PLANS and "X2" in B.XS_PLANS

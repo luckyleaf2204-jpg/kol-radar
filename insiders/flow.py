@@ -35,6 +35,10 @@ EARLY_S = 3
 CLUSTER_SELL = 0.10
 MIN_REAL_SOL = 2.0
 X_FROM, X_TO, S_FROM, S_TO = 60, 120, 120, 300
+# X numbers; X2 (2026-11-28, tools/x_variants.py: the variant that held best out of sample, still unproven) is X with
+# a later window, more independent buyers, a smaller top wallet and no steep rise; it exits with a -30 % stop.
+X_RULES = {"X": dict(lo=X_FROM, hi=X_TO, indep=5, top=0.30, rise30=1.6, rise0=5.0),
+           "X2": dict(lo=60, hi=180, indep=12, top=0.20, rise30=1.3, rise0=3.0)}
 KEEP_S = S_TO + 30                                             # trades a coin keeps in memory for these plans
 
 
@@ -97,24 +101,24 @@ def _common_out(f: dict) -> list[str]:
     return out
 
 
-def x_check(f: dict) -> list[str]:
-    """Plan X at one moment: [] = enter, else why not (the first reasons)."""
-    w, out = f["w"], []
-    if not X_FROM <= f["age"] <= X_TO:
-        return ["ngoài cửa sổ 60-120 giây"]
+def x_check(f: dict, plan: str = "X") -> list[str]:
+    """Plan X (or a variant of X_RULES) at one moment: [] = enter, else why not (the first reasons)."""
+    w, out, r = f["w"], [], X_RULES[plan]
+    if not r["lo"] <= f["age"] <= r["hi"]:
+        return [f"ngoài cửa sổ {r['lo']}-{r['hi']} giây"]
     if not (w["15"]["net"] > 0 and w["15p"]["net"] > 0):
         out.append("net flow chưa dương 2 cửa sổ 15 giây")
-    if f["independent"] < 5:
+    if f["independent"] < r["indep"]:
         out.append(f"{f['independent']} ví mua độc lập")
     if w["15"]["new"] < 2 or w["15"]["new"] < w["15p"]["new"]:
         out.append("người mua mới không tăng")
     if w["15"]["buy"] < 0.8 * w["15p"]["buy"]:
         out.append("lực mua giảm")
-    if f["top_share"] > 0.30:
+    if f["top_share"] > r["top"]:
         out.append(f"1 ví chiếm {f['top_share']:.0%} lực mua")
     if w["60"]["net"] < 0:
         out.append("net flow 60 giây âm")
-    if f["rise_30"] > 1.6 or (f["p0"] and f["price"] / f["p0"] > 5):
+    if f["rise_30"] > r["rise30"] or (f["p0"] and f["price"] / f["p0"] > r["rise0"]):
         out.append("giá tăng dựng đứng")
     return out + _common_out(f)
 
