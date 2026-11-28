@@ -138,7 +138,7 @@ def test_old_group_wallets_are_watched_and_a_launch_buy_is_caught(tmp_path):
     assert st.q("SELECT cohort FROM wallets WHERE wallet=?", (BUNDLER,))[0]["cohort"] == "DEPTH"   # cohorts untouched
     vs, k = 30_000_000_000, 30_000_000_000 * 1_073_000_000_000_000
     e.put("c", 100, logs(create()), T0 + 1)
-    e.put("d", 101, logs(trade(BUNDLER, 0.05, 1, vsol=vs, vtok=k // vs)), T0 + 3)    # $12.5 at $250 / SOL: under $15, nothing
+    e.put("d", 101, logs(trade(BUNDLER, 0.8, 1, vsol=vs, vtok=k // vs)), T0 + 3)     # 0.8 SOL: under 1 SOL, nothing
     e.step(drain(e))
     assert st.q("SELECT * FROM dev_hit") == []
     e.put("b", 102, logs(trade(BUNDLER, 2.0, 1, vsol=vs, vtok=k // vs)), T0 + 5)     # 2 SOL at the launch: caught
