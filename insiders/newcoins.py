@@ -799,11 +799,18 @@ def _rq(store):
     return getattr(store, "qr", None) or store.q
 
 
-def coins(store, max_age_s: int = WINDOW_S, limit: int = 400, book: "SmartBook | None" = None) -> list[dict]:
+def coins(store, max_age_s: int = WINDOW_S, limit: int = 400, book: "SmartBook | None" = None, mints=None) -> list[dict]:
+    """The newest coins (or exactly `mints`, e.g. the coins a copied trader traded), with their evidence."""
     now = time.time()
-    rows = _rq(store)("SELECT mint, name, symbol, creator, platform, t_create, seen_at, price, mc_sol, liq_sol, buyers, smart, buy_sol, sell_sol, "
-                   "trades, dev_sol, dev_sold, first_buy_t, first_buy_seen, signals, closed FROM nc_coin WHERE t_create >= ? "
-                   "ORDER BY t_create DESC LIMIT ?", (now - max_age_s, limit))
+    cols = ("SELECT mint, name, symbol, creator, platform, t_create, seen_at, price, mc_sol, liq_sol, buyers, smart, buy_sol, sell_sol, "
+            "trades, dev_sol, dev_sold, first_buy_t, first_buy_seen, signals, closed FROM nc_coin ")
+    if mints is not None:
+        ms = list(mints)[:200]
+        if not ms:
+            return []
+        rows = _rq(store)(cols + f"WHERE mint IN ({','.join('?' * len(ms))}) ORDER BY t_create DESC", ms)
+    else:
+        rows = _rq(store)(cols + "WHERE t_create >= ? ORDER BY t_create DESC LIMIT ?", (now - max_age_s, limit))
     ev = {}
     sm = [r["mint"] for r in rows if r["smart"]]
     if sm:

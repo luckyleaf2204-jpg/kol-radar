@@ -84,3 +84,13 @@ def test_the_list_shows_what_the_copied_trader_did(tmp_path):
     assert a["label"] == "guru" and a["buys"] == 1 and a["buy_sol"] == 2.0 and a["sells"] == 1 and a["sell_sol"] == 1.5
     assert a["first_t"] == T0 + 10 and abs(a["first_mc_sol"] - 32_000_000_000 / 1_006_000_000_000_000 * 1e6) < 1e-6
     assert a["left"] == 0.4 and "copy" not in coins[1]
+
+
+def test_the_copied_traders_coins_are_listed_past_the_newest_limit(tmp_path):
+    from insiders import newcoins as N
+    st, e = setup(tmp_path)
+    e.put("buy", 102, logs(trade(GURU, 2.0, 1000, ts=T0 + 10, vsol=32_000_000_000, vtok=1_006_000_000_000_000)), T0 + 11)
+    e.step(drain(e))
+    assert CT.traded_mints(st, {GURU: "guru"}, T0) == [MINT]
+    got = N.coins(st, mints=[MINT])
+    assert [c["mint"] for c in got] == [MINT] and N.coins(st, mints=[]) == []

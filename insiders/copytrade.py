@@ -142,3 +142,13 @@ def for_list(store, coins: list[dict], wallets_map: dict[str, str], bot=None, si
             a["left"] = left.get((w, m))
             a["buy_sol"], a["sell_sol"] = round(a["buy_sol"], 4), round(a["sell_sol"], 4)
             by[m].setdefault("copy", []).append(a)
+
+
+def traded_mints(store, wallets_map: dict[str, str], since: float) -> list[str]:
+    """The coins the copied wallets bought for real (>= COPY_MIN_SOL) since `since`, newest first."""
+    q = getattr(store, "qr", None) or store.q
+    out: dict[str, float] = {}
+    for w in wallets_map:
+        for r in q("SELECT mint, MAX(t) AS t FROM nc_trade WHERE wallet=? AND t>=? AND buy=1 AND sol>=? GROUP BY mint", (w, since, COPY_MIN_SOL)):
+            out[r["mint"]] = max(out.get(r["mint"], 0), r["t"])
+    return sorted(out, key=lambda m: -out[m])
