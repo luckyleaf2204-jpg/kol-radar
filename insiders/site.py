@@ -219,7 +219,8 @@ def make_handler(svc: InsiderService, access_code: str | None, health: dict, cal
                                      **{k: m.get(k) for k in ("creates", "trades_tracked", "active_coins", "queue", "dropped", "signals",
                                                               "discovery_latency_s", "signal_latency_s", "smart_watchlist", "smart_v2",
                                                               "wal_checkpoint", "retention", "retention_error")},
-                                     "devwatch": dict(nc[0].dw.stat), "gradwatch": dict(nc[0].grad.stat)}
+                                     "devwatch": dict(nc[0].dw.stat), "gradwatch": dict(nc[0].grad.stat),
+                                     "jupiter": dict(__import__("insiders.ncbot", fromlist=["JUP_STAT"]).JUP_STAT)}
                 if nc is not None and getattr(nc[0], "live", None):      # the real-money bot: switches and counts only
                     lb = nc[0].live
                     h["livebot"] = {"key": bool(lb.kp), "on": lb.on(), "dry": lb.dry, "killed": lb.killed(), "orders": lb.stat["orders"],

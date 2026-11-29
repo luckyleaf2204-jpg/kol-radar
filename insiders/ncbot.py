@@ -71,8 +71,9 @@ from insiders import xalloc as XA  # noqa: E402
 
 
 def fixed_cost(stage: int, closed: bool) -> float:
-    """SOL a real position pays whatever its size: the token account, the buy, each part sold, the final sell."""
-    return RENT_SOL + TX_SOL * (1 + stage + (1 if closed else 0))
+    """SOL a real position pays whatever its size: the buy, each part sold, the final sell, and the token account's rent
+    while it is open (2026-11-29 owner: a real bot closes the empty account with the last sell and gets the rent back)."""
+    return TX_SOL * (1 + stage + (1 if closed else 0)) + (0.0 if closed else RENT_SOL)
 EXT_EVERY_S, EXT_STALE_S, MAX_HOLD_S, DEAD_S = 15, 1800, 72 * 3600, 1800
 CONFIGS = {                                                    # exit plans; A, C, D only close positions opened earlier
     "E": {"scale": True, "sl": 0.35, "first": 2.0, "part1": 0.5, "second": 5.0, "part2": 0.25, "trail": 0.40,
@@ -129,9 +130,9 @@ CONFIGS = {                                                    # exit plans; A, 
     "D": {"tp": 3.0, "sl": 0.50, "hold": 3600, "label": "(cũ) chốt x3 · cắt -50% · 60 phút"},
 }
 OPEN_PLANS = ("E", "B", "DD")
-# plans that still OPEN new paper positions (2026-11-28: the owner kept only X, plus the rare dev watch W); positions
+# plans that still OPEN new paper positions (2026-11-29 owner: the dev plans DH..DFR, W and XPY are off: no lift); positions
 # already open run to their exit. NC_PLANS="E,B,..." brings others back.
-ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,X2,XB,XB30,W,XA,XPY,XAV,XRS,DH,DHR,DS,DSR,DB,DBR,DF,DFR,CP,CP0").split(",") if x.strip())
+ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,X2,XB,XB30,XA,XAV,XRS,CP,CP0").split(",") if x.strip())
 DD_MC_USD = float(os.environ.get("NC_DD_MC_USD") or 10_000)
 DD_SNIPER_WALLETS, DD_SNIPER_SHARE, DD_SNIPER_MIN = 2, 0.03, 0.001   # >= 2 wallets each holding >= 0.1 %, together >= 3 %
 DD_WAIT_S, DD_META_S = 1800, 25                                 # longest wait for the snipers; for the metadata / X check
@@ -498,13 +499,45 @@ class _Gone:
         self.vs, self.migrated = c.vs, True
 
 
+JUP_GAP_S = 1.2                        # the free Jupiter API answers 429 when asked too often: one request per gap,
+_JUP_LOCK = threading.Lock()           # shared by every thread (paper prices, graduations, copy trading)
+_JUP_LAST = [0.0]
+JUP_STAT = {"calls": 0, "throttled": 0, "error": None}
+
+
+def jup_get(url: str, sleep=time.sleep):
+    """One Jupiter request, paced across threads; a 429 waits and tries once more."""
+    import urllib.error
+    for k in range(2):
+        with _JUP_LOCK:
+            wait = JUP_GAP_S - (time.time() - _JUP_LAST[0])
+            if wait > 0:
+                sleep(wait)
+            _JUP_LAST[0] = time.time()
+        try:
+            JUP_STAT["calls"] += 1
+            req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "research-client"})
+            return json.loads(urllib.request.urlopen(req, timeout=20).read())
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or k:
+                raise
+            JUP_STAT["throttled"] += 1
+            sleep(5)
+
+
 def _jup(mints: list[str]) -> dict[str, float]:
-    out = {}
+    """USD prices, 50 mints a request. A failed request keeps what the others got (raises only when nothing came)."""
+    out, err = {}, None
     for i in range(0, len(mints), 50):
-        req = urllib.request.Request("https://lite-api.jup.ag/price/v3?ids=" + ",".join(mints[i:i + 50]),
-                                     headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
-        d = json.loads(urllib.request.urlopen(req, timeout=20).read()) or {}
+        try:
+            d = jup_get("https://lite-api.jup.ag/price/v3?ids=" + ",".join(mints[i:i + 50])) or {}
+        except Exception as e:
+            err = e
+            JUP_STAT["error"] = f"{type(e).__name__}: {str(e)[:80]}"
+            break
         out.update({m: float(v["usdPrice"]) for m, v in d.items() if isinstance(v, dict) and v.get("usdPrice")})
+    if err is not None and not out:
+        raise err
     return out
 
 

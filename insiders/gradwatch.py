@@ -11,6 +11,7 @@ import time
 
 SCHEDULE = ((7200, 60), (86400, 300), (72 * 3600, 1800))       # (age up to, seconds between samples)
 KEEP_S = 30 * 86400
+MAX_PER_ROUND = 200                    # 2026-11-29: ~650 graduations a day; asking all at once got 429 on every round
 
 
 class GradWatch:
@@ -47,10 +48,18 @@ class GradWatch:
     def round(self) -> None:
         now = self.now()
         go, done = self.due(now)
+        go.sort(key=lambda m: now - self.mints[m]["t"])         # the youngest first (their minutes matter most)
+        go = go[:MAX_PER_ROUND]                                 # the rest keep their turn for the next round
         got = {}
         if go:
             self.stat["calls"] += 1
-            got = self.prices(go)
+            try:
+                got = self.prices(go)
+            except Exception:
+                go = []                                          # nothing came: all keep their turn
+                raise
+            finally:
+                self.stat["behind"] = len(self.due(now)[0]) - len(go)
         with self.s.lock:
             db = self.s.db
             for m in go:

@@ -146,8 +146,9 @@ def test_positions_show_bought_sold_held_and_price_now(tmp_path, monkeypatch):
 
 def test_fixed_costs_are_in_the_result_and_the_real_fills_sit_beside_the_paper(tmp_path):
     from insiders import track as T
-    assert abs(B.fixed_cost(0, True) - (B.RENT_SOL + 2 * B.TX_SOL)) < 1e-12      # buy + one sell + the token account
-    assert abs(B.fixed_cost(2, True) - (B.RENT_SOL + 4 * B.TX_SOL)) < 1e-12      # buy + x2 + x5 + the last sell
+    assert abs(B.fixed_cost(0, True) - 2 * B.TX_SOL) < 1e-12      # buy + one sell (the token account's rent comes back)
+    assert abs(B.fixed_cost(2, True) - 4 * B.TX_SOL) < 1e-12      # buy + x2 + x5 + the last sell
+    assert abs(B.fixed_cost(0, False) - (B.RENT_SOL + B.TX_SOL)) < 1e-12          # still open: the rent is locked
     st = T.Store(tmp_path / "db.sqlite")
     st.x("INSERT INTO nc_paper (id, mint, symbol, cfg, signal_t, score, minute, size_sol, status, entry_price, ratio, reason, sold, got_sol, stage, mode) "
          "VALUES (1, 'M', 'X', 'E', 1, 70, 3, 0.04, 'closed', 0.00000004, 1.5, 'trailing', 1, 0.063, 1, 'curve')")

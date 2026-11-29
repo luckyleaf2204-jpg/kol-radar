@@ -16,11 +16,9 @@ Jupiter price, a pool with >= COPY_MIN_LIQ_USD and a value >= COPY_MIN_USD. The 
 (the page) and a buy opens CP at the Jupiter price when it is seen (<= ~SCAN_S late), followed by that price."""
 from __future__ import annotations
 
-import json
 import os
 import threading
 import time
-import urllib.request
 
 COPY_MIN_SOL = 0.1
 COPY_MAX_MC_USD = 1_000_000.0         # owner 2026-11-29: a buy at an MC over $1M is not copied
@@ -77,9 +75,8 @@ def token_info(mints: list[str]) -> dict[str, dict]:
     """Jupiter (free, no key): symbol, name, USD price, market cap, pool liquidity of each mint."""
     out = {}
     for i in range(0, len(mints), 20):
-        req = urllib.request.Request("https://lite-api.jup.ag/tokens/v2/search?query=" + ",".join(mints[i:i + 20]),
-                                     headers={"Accept": "application/json", "User-Agent": "research-client"})
-        for x in json.loads(urllib.request.urlopen(req, timeout=20).read()) or []:
+        from insiders.ncbot import jup_get                   # paced with the other Jupiter users (429)
+        for x in jup_get("https://lite-api.jup.ag/tokens/v2/search?query=" + ",".join(mints[i:i + 20])) or []:
             if isinstance(x, dict) and x.get("id"):
                 out[x["id"]] = x
     return out
