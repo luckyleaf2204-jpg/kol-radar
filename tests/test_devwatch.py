@@ -309,9 +309,24 @@ def test_the_page_marks_the_groups_new_coin_not_a_builders(tmp_path):
         e.put("c", 100, logs(create()), T0 + 1)
         e.step(drain(e))
         assert (DW.group_mints(st, 0) == [MINT]) is want
-        rows = [{"mint": MINT, "t_create": T0 + 1}]
+        rows = [{"mint": MINT, "t_create": T0 + 1, "mc_sol": 100.0}]
         DW.group_list(st, rows)
         assert ("grp" in rows[0]) is want
         if want:
             g = rows[0]["grp"]
             assert g["how"] == "creator" and g["role"] == "network" and g["old"] == "OLD" and g["wallet"] == DEV
+
+
+def test_a_serial_maker_is_not_the_group_and_dead_coins_are_hidden(tmp_path):
+    st, e = eng(tmp_path)
+    e.sol_usd = 250.0
+    watch(e, st, DEV, role="network")
+    for i, m in enumerate(("So1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", "So1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2")):
+        st.db.execute("INSERT INTO nc_coin (mint, creator, t_create, mc_sol) VALUES (?,?,?,?)", (m, DEV, T0 - 3600 * (i + 1), 30.0))
+    e.put("c", 100, logs(create()), T0 + 1)
+    e.step(drain(e))                                             # its 3rd coin in 48 h: off, no signal, no paper W
+    assert st.q("SELECT * FROM nc_signal WHERE kind='DEV_WATCH'") == [] and st.q("SELECT * FROM nc_paper WHERE cfg='W'") == []
+    assert st.q("SELECT status FROM dev_watch WHERE wallet=?", (DEV,))[0]["status"] == "spam" and DEV not in e.dw.watch
+    rows = [{"mint": MINT, "t_create": 0, "mc_sol": 10.0}]       # an old coin under 40 SOL: dead, never shown
+    DW.group_list(st, rows)
+    assert "grp" not in rows[0]

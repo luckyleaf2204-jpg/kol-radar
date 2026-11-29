@@ -54,7 +54,9 @@ HOW = {"creator": "dev cũ dùng lại ví", "funded": "ví mới do ví cũ c�
 COHORTS = ("DEPTH", "STANK", "INSIDERS")
 COHORT_SKIP_SOURCES = ("successor:", "holder", "ví giữ STANK")   # deposit addresses, holders and their successors
 BUILDER_MC_USD, BUILDER_AGE_S, BUILDER_MAX, BUILDER_BUSY_COINS = 50_000.0, 3600, 10, 10
-COHORT_EARLY_S, COHORT_MIN_SOL, COHORT_FREQ_MAX = 120.0, 1.0, 10      # owner 2026-11-28: from 1 SOL
+COHORT_EARLY_S, COHORT_MIN_SOL, COHORT_FREQ_MAX = 120.0, 1.0, 3       # owner 2026-11-28: from 1 SOL; 11-29: > 3 coins / 24 h = trader
+SERIAL_MIN = 3                      # owner 2026-11-29: a wallet that made >= 3 coins in 48 h is a serial maker, not the group's caller
+GROUP_DEAD_S = 600.0                # a group coin under SPAM_DEAD_MC_SOL after 10 min is dead: off the page
 
 
 class DevWatch:
@@ -253,6 +255,16 @@ class DevWatch:
                 del self.watch[creator]
                 self.stat["spam_off"] += 1
             return []
+        made = db.execute("SELECT COUNT(*) FROM nc_coin WHERE creator=? AND mint<>? AND t_create>=?",
+                          (creator, c.mint, now - SPAM_WINDOW_S)).fetchone()[0] + 1
+        if made >= SERIAL_MIN:                                   # the group makes ONE coin, buys it, then calls it
+            note = f"bỏ: ví tạo {made} coin trong 48 giờ (tạo hàng loạt, không phải ví gọi kèo)"
+            db.execute("INSERT OR IGNORE INTO dev_hit VALUES (?,?,?,?,?,?,?,?)", (c.mint, c.row.get("symbol"), now, creator, matched, "spam", mc, note))
+            if creator in self.watch:
+                db.execute("UPDATE dev_watch SET status='spam', note=? WHERE wallet=?", (note, creator))
+                del self.watch[creator]
+                self.stat["spam_off"] += 1
+            return []
         src = f"{info.get('symbol') or (info.get('coin') or '')[:6]}"
         if info.get("role") in ("cohort", "network", "builder") or (info.get("role") == "child" and how == "buy"):
             why = f"{HOW[how]}: {matched[:6]}… (nhóm {info.get('coin')}: {(info.get('note') or '')[:60]})"
@@ -437,13 +449,17 @@ def group_mints(store, since: float) -> list[str]:
 
 def group_list(store, coins: list[dict]) -> None:
     """c["grp"] on the page's coins: the group's hit (how, which wallet, its old coin), shown in "Nhóm ra coin" + alerted."""
-    by = {c["mint"]: c for c in coins}
-    if not by:
+    now = time.time()
+    by = {c["mint"]: c for c in coins if not (now - (c.get("t_create") or now) > GROUP_DEAD_S and (c.get("mc_sol") or 0) < SPAM_DEAD_MC_SOL)}
+    if not by:                                                   # dead coins (under 40 SOL after 10 min) are not shown
         return
     ms = list(by)
     for i in range(0, len(ms), 500):
         part = ms[i:i + 500]
         spam = {r["mint"] for r in store.q(f"SELECT mint FROM dev_hit WHERE how='spam' AND mint IN ({','.join('?' * len(part))})", part)}
+        spam |= {r["mint"] for r in store.q(                     # a serial maker's coins (it made more coins later)
+            f"SELECT c.mint FROM nc_coin c WHERE c.mint IN ({','.join('?' * len(part))}) AND (SELECT COUNT(*) FROM nc_coin o "
+            "WHERE o.creator=c.creator AND o.t_create BETWEEN c.t_create - ? AND c.t_create + ?) >= ?", (*part, SPAM_WINDOW_S, SPAM_WINDOW_S, SERIAL_MIN))}
         for r in store.q(f"SELECT h.mint, h.t, h.how, h.matched, h.note, w.role, w.symbol FROM dev_hit h JOIN dev_watch w ON w.wallet=h.matched "
                          f"WHERE h.how<>'spam' AND h.mint IN ({','.join('?' * len(part))}) ORDER BY h.t", part):
             if r["role"] not in GROUP_ROLES or r["mint"] in spam or "grp" in by[r["mint"]]:
