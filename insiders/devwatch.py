@@ -441,7 +441,7 @@ GROUP_ROLES = ("creator", "funder", "cohort", "network", "child")   # the traced
 
 def group_mints(store, since: float) -> list[str]:
     """Coins the traced group made or bought at launch since `since` (not builders, not junk makers)."""
-    return [r["mint"] for r in store.q(
+    return [r["mint"] for r in (getattr(store, "qr", None) or store.q)(
         "SELECT DISTINCT h.mint FROM dev_hit h JOIN dev_watch w ON w.wallet=h.matched WHERE h.t>=? AND h.how<>'spam' "
         f"AND w.role IN ({','.join('?' * len(GROUP_ROLES))}) AND h.mint NOT IN (SELECT mint FROM dev_hit WHERE how='spam')",
         (since, *GROUP_ROLES))]
@@ -453,16 +453,26 @@ def group_list(store, coins: list[dict]) -> None:
     by = {c["mint"]: c for c in coins if not (now - (c.get("t_create") or now) > GROUP_DEAD_S and (c.get("mc_sol") or 0) < SPAM_DEAD_MC_SOL)}
     if not by:                                                   # dead coins (under 40 SOL after 10 min) are not shown
         return
+    q = getattr(store, "qr", None) or store.q                    # the page's read-only connection: never holds the store lock
     ms = list(by)
     for i in range(0, len(ms), 500):
         part = ms[i:i + 500]
-        spam = {r["mint"] for r in store.q(f"SELECT mint FROM dev_hit WHERE how='spam' AND mint IN ({','.join('?' * len(part))})", part)}
-        spam |= {r["mint"] for r in store.q(                     # a serial maker's coins (it made more coins later)
-            f"SELECT c.mint FROM nc_coin c WHERE c.mint IN ({','.join('?' * len(part))}) AND (SELECT COUNT(*) FROM nc_coin o "
-            "WHERE o.creator=c.creator AND o.t_create BETWEEN c.t_create - ? AND c.t_create + ?) >= ?", (*part, SPAM_WINDOW_S, SPAM_WINDOW_S, SERIAL_MIN))}
-        for r in store.q(f"SELECT h.mint, h.t, h.how, h.matched, h.note, w.role, w.symbol FROM dev_hit h JOIN dev_watch w ON w.wallet=h.matched "
-                         f"WHERE h.how<>'spam' AND h.mint IN ({','.join('?' * len(part))}) ORDER BY h.t", part):
-            if r["role"] not in GROUP_ROLES or r["mint"] in spam or "grp" in by[r["mint"]]:
+        hits_ = [r for r in q(f"SELECT h.mint, h.t, h.how, h.matched, h.note, w.role, w.symbol FROM dev_hit h JOIN dev_watch w "
+                              f"ON w.wallet=h.matched WHERE h.how<>'spam' AND h.mint IN ({','.join('?' * len(part))}) ORDER BY h.t", part)
+                 if r["role"] in GROUP_ROLES]
+        cand = sorted({r["mint"] for r in hits_})
+        if not cand:
+            continue
+        spam = {r["mint"] for r in q(f"SELECT mint FROM dev_hit WHERE how='spam' AND mint IN ({','.join('?' * len(cand))})", cand)}
+        for c in q(f"SELECT mint, creator, t_create FROM nc_coin WHERE mint IN ({','.join('?' * len(cand))})", cand):
+            if c["mint"] in spam or not c["creator"]:
+                continue
+            n = q("SELECT COUNT(*) AS n FROM (SELECT 1 FROM nc_coin WHERE creator=? AND t_create BETWEEN ? AND ? LIMIT ?)",
+                  (c["creator"], c["t_create"] - SPAM_WINDOW_S, c["t_create"] + SPAM_WINDOW_S, SERIAL_MIN))[0]["n"]
+            if n >= SERIAL_MIN:                                    # a serial maker's coin (it made more coins, before or later)
+                spam.add(c["mint"])
+        for r in hits_:
+            if r["mint"] in spam or "grp" in by[r["mint"]]:
                 continue
             by[r["mint"]]["grp"] = {"t": r["t"], "how": r["how"], "how_txt": HOW.get(r["how"], r["how"]), "wallet": r["matched"],
                                     "role": r["role"], "old": r["symbol"], "why": r["note"]}
