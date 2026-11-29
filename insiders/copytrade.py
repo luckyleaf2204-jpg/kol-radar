@@ -15,6 +15,7 @@ import threading
 import time
 
 COPY_MIN_SOL = 0.1
+COPY_MAX_MC_USD = 1_000_000.0         # owner 2026-11-29: a buy at an MC over $1M is not copied
 POLL_S = 10.0
 FIRST_POLL_S = 5.0                    # the chain view of a public RPC can lag the buy by a few seconds
 OUT_LEFT = 0.02                       # the wallet keeps <= 2 % of its peak: it is out

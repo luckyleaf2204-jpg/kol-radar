@@ -111,3 +111,11 @@ def test_the_page_knows_when_the_trader_sold_off_the_curve(tmp_path):
     coins = [{"mint": MINT, "t_create": T0}]
     CT.for_list(st, coins, {GURU: "guru"}, e.bot, watch=cw)
     assert coins[0]["copy"][0]["left"] == 0.0                    # sold everything elsewhere (PumpSwap...)
+
+
+def test_no_copy_over_one_million_mc(tmp_path, monkeypatch):
+    st, e = setup(tmp_path)
+    monkeypatch.setattr(CT, "COPY_MAX_MC_USD", 1_000.0)          # the curve tops out ~$29K: test the rule with a low line
+    e.put("buy", 102, logs(trade(GURU, 2.0, 1000, ts=T0 + 10, vsol=32_000_000_000, vtok=1_006_000_000_000_000)), T0 + 11)
+    e.step(drain(e))
+    assert not rows(st) and e.bot.stat["copy_skipped_mc"] == 1

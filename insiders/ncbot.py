@@ -121,7 +121,7 @@ CONFIGS = {                                                    # exit plans; A, 
             "label": "như DF, để coin chạy: cắt -35% · từ x1.5 trailing -35% · tối đa 60 phút"},
     # 2026-11-29 owner: copy a trader's wallet (insiders.copytrade). Sells follow the wallet's own selling.
     "CP": {"scale": True, "copy": True, "entry": "copy",
-           "label": "chép ví trader (cupsey): mua $10 sau khi stream thấy ví mua 3 giây · bán theo đúng tỉ lệ ví gốc bán"},
+           "label": "chép ví trader (cupsey): mua $10 sau khi stream thấy ví mua 3 giây (không chép khi MC > $1M) · bán theo đúng tỉ lệ ví gốc bán"},
     "CP0": {"scale": True, "copy": True, "entry": "copy",
             "label": "mốc so sánh: chép ví trader KHÔNG trễ (giá ngay sau lệnh của ví gốc) · bán theo ví gốc"},
     "A": {"tp": 1.5, "sl": 0.30, "hold": 900, "label": "(cũ) chốt +50% · cắt -30% · 15 phút"},
@@ -587,8 +587,12 @@ class PaperBot:
     def open_copy(self, db, c, wallet: str, label: str, sol: float, t: float, now: float, vsol, vtok) -> None:
         """Copy trading (insiders.copytrade): CP fills F_LATENCY_S after the stream saw the wallet's buy; CP0 at once,
         on the curve right after it (the no-delay benchmark). Once per coin and copied wallet."""
+        from insiders.copytrade import COPY_MAX_MC_USD
         from insiders.copytrade import note as cnote
         px = self.sol_usd()
+        if px and vsol and vtok and P.price_sol(vsol, vtok) * P.SUPPLY * px > COPY_MAX_MC_USD:
+            self.stat["copy_skipped_mc"] = self.stat.get("copy_skipped_mc", 0) + 1
+            return                                               # owner: no copy over an MC of $1M
         size = round(PAPER_USD / px, 6) if px else SIZE_SOL
         why = cnote(label, wallet, sol, t - c.t0)
         for plan in ("CP", "CP0"):
