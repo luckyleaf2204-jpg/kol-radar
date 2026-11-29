@@ -16,6 +16,7 @@ import threading
 import time
 
 SUPPLY = 1e9
+CURVE_MAX_MC_SOL = 450.0             # a standard pump.fun curve tops out ~411 SOL MC: a higher "peak" is bad data
 DEV_WIN_USD = 20_000.0                # "successful" coin = ATH at least this (owner: MC 20-30K is a typical ceiling)
 STATS_TTL_S = 120.0
 PROFILE_TTL_S = 86400.0
@@ -85,6 +86,8 @@ class DevInfo:
             if r["mint"] in exclude:
                 continue
             peak = max(r.get("mx") or 0, r.get("price") or 0)
+            if peak * SUPPLY > CURVE_MAX_MC_SOL:                # above what a standard curve can reach: a bad price
+                peak = 0
             ath = round(peak * SUPPLY * px, 0) if px and peak else None
             items.append({"mint": r["mint"], "symbol": r.get("symbol"), "t_create": r.get("t_create"), "ath_usd": ath,
                           "grad": bool(r.get("grad")), "dev_sold": bool(r.get("dev_sold")), "signed": bool(r.get("signed"))})

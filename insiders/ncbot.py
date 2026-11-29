@@ -102,6 +102,15 @@ CONFIGS = {                                                    # exit plans; A, 
           "label": "dev watch: coin do ví dev đã theo dõi tạo (hoặc ví mới do ví đó cấp tiền) · thoát như E"},
     **{k: {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "xs", "alloc": True, "label": v["label"]}
        for k, v in XA.PLANS.items()},                         # split allocation of the X signal (insiders.xalloc)
+    # 2026-11-29 owner: test the dev side at the coin's birth (paper only). Entry F_LATENCY_S after the create.
+    "DH": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "dev",
+           "label": "dev có lịch sử: người tạo hoặc ví bấm tạo từng có coin ATH ≥ $20K (trước lúc tạo) · vào 3 giây sau khi tạo · thoát như X"},
+    "DHR": {"sl": 0.35, "arm": 1.5, "trail": 0.35, "hold": 3600, "entry": "dev",
+            "label": "như DH, để coin chạy: cắt -35% · từ x1.5 trailing -35% · tối đa 60 phút"},
+    "DS": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "dev",
+           "label": "2 ví phía dev: lệnh tạo do ví khác ví tạo coin bấm · vào 3 giây sau khi tạo · thoát như X"},
+    "DSR": {"sl": 0.35, "arm": 1.5, "trail": 0.35, "hold": 3600, "entry": "dev",
+            "label": "như DS, để coin chạy: cắt -35% · từ x1.5 trailing -35% · tối đa 60 phút"},
     "A": {"tp": 1.5, "sl": 0.30, "hold": 900, "label": "(cũ) chốt +50% · cắt -30% · 15 phút"},
     "C": {"arm": 1.3, "trail": 0.25, "sl": 0.35, "hold": 3600, "label": "(cũ) trailing từ +30% bám đỉnh -25% · 60 phút"},
     "D": {"tp": 3.0, "sl": 0.50, "hold": 3600, "label": "(cũ) chốt x3 · cắt -50% · 60 phút"},
@@ -109,7 +118,7 @@ CONFIGS = {                                                    # exit plans; A, 
 OPEN_PLANS = ("E", "B", "DD")
 # plans that still OPEN new paper positions (2026-11-28: the owner kept only X, plus the rare dev watch W); positions
 # already open run to their exit. NC_PLANS="E,B,..." brings others back.
-ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,X2,XB,XB30,W,XA,XPY,XAV,XRS").split(",") if x.strip())
+ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,X2,XB,XB30,W,XA,XPY,XAV,XRS,DH,DHR,DS,DSR").split(",") if x.strip())
 DD_MC_USD = float(os.environ.get("NC_DD_MC_USD") or 10_000)
 DD_SNIPER_WALLETS, DD_SNIPER_SHARE, DD_SNIPER_MIN = 2, 0.03, 0.001   # >= 2 wallets each holding >= 0.1 %, together >= 3 %
 DD_WAIT_S, DD_META_S = 1800, 25                                 # longest wait for the snipers; for the metadata / X check
@@ -542,17 +551,18 @@ class PaperBot:
                                                 "sold": 0.0, "got_sol": 0.0, "stage": 0, "mode": "curve"})
         return True
 
-    def open_w(self, db, c, now: float, note: str) -> None:
-        """Plan W (dev watch hit): one paper entry F_LATENCY_S later at the curve price; exits as E (no live bot)."""
-        if "W" not in ACTIVE or c.migrated or any(p["cfg"] == "W" for p in self.pos.get(c.mint) or []):
+    def open_w(self, db, c, now: float, note: str, plan: str = "W") -> None:
+        """Plan W (dev watch hit) and the dev plans DH / DHR / DS / DSR: one paper entry F_LATENCY_S later at the curve
+        price; each plan's own exits (no live bot)."""
+        if plan not in ACTIVE or c.migrated or any(p["cfg"] == plan for p in self.pos.get(c.mint) or []):
             return
         px = self.sol_usd()
         size, due = (round(PAPER_USD / px, 6) if px else SIZE_SOL), now + F_LATENCY_S
         mc = f"MC ${c.row['mc_sol'] * px / 1000:.1f}K · " if px and c.row.get("mc_sol") else ""
         cur = db.execute("INSERT INTO nc_paper (mint, symbol, cfg, signal_t, due_t, score, minute, size_sol, status, sold, got_sol, "
-                         "stage, mode, note) VALUES (?,?,'W',?,?,0,?,?,'pending',0,0,0,'curve',?)",
-                         (c.mint, c.row.get("symbol"), now, due, round((now - c.t0) / 60, 2), size, mc + note))
-        self.pos.setdefault(c.mint, []).append({"id": cur.lastrowid, "mint": c.mint, "symbol": c.row.get("symbol"), "cfg": "W",
+                         "stage, mode, note) VALUES (?,?,?,?,?,0,?,?,'pending',0,0,0,'curve',?)",
+                         (c.mint, c.row.get("symbol"), plan, now, due, round((now - c.t0) / 60, 2), size, mc + note))
+        self.pos.setdefault(c.mint, []).append({"id": cur.lastrowid, "mint": c.mint, "symbol": c.row.get("symbol"), "cfg": plan,
                                                 "due_t": due, "status": "pending", "signal_t": now, "size_sol": size, "peak": 1.0,
                                                 "sold": 0.0, "got_sol": 0.0, "stage": 0, "mode": "curve"})
 
@@ -861,7 +871,7 @@ def report(store, since: float = 0, engine=None) -> dict:
            "signals": len({r["mint"] for r in rows}), "since": since}
     for name, cfg in CONFIGS.items():
         rs = [r for r in rows if r["cfg"] == name]
-        if not rs and name not in OPEN_PLANS + ("F", "M", "W") + FUND_PLANS:
+        if not rs and name not in OPEN_PLANS + ("F", "M", "W", "DH", "DHR", "DS", "DSR") + FUND_PLANS:
             continue
         done = [r for r in rs if r["status"] == "closed" and r["ratio"] is not None]
         nets = [r["ratio"] - 1 for r in done]

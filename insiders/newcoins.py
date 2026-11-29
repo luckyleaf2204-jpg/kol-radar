@@ -446,6 +446,46 @@ class Engine:
             self._signal(db, c, "RISK", t0, seen, [e["creator"]], {"why": "creator thuộc CREATOR_GROUP (nhóm phát hành có liên kết đã xác minh)"})
         if row["platform"] == "pump.fun":
             self.pending_alerts += self.dw.on_create(self, db, c, seen)   # dev watch: a watched wallet created it
+            try:
+                self.dev_plans(db, c, seen)
+            except Exception as ex:                             # a paper plan never stops the stream
+                self.stat["dev_plan_error"] = f"{type(ex).__name__}: {str(ex)[:80]}"
+
+    DEV_ATH_USD = 20_000.0                                     # plan DH: a past coin of the dev reached this ATH
+    CURVE_MAX_MC_SOL = 450.0                                   # a standard curve tops out ~411 SOL MC: above = a bad price
+
+    def dev_record(self, db, wallets, t: float) -> dict | None:
+        """The best past coin of these wallets (as creator, or as the wallet that signed the create), counting only what
+        was observed BEFORE t and only sane curve prices. None when no past coin reached DEV_ATH_USD."""
+        px = self.sol_usd
+        if not px:
+            return None
+        lo = self.DEV_ATH_USD / px / P.SUPPLY
+        hi = self.CURVE_MAX_MC_SOL / P.SUPPLY
+        for w in wallets:
+            if not w:
+                continue
+            r = db.execute(
+                "SELECT c.symbol, o.max_price FROM nc_obs o JOIN nc_coin c ON c.mint = o.mint "
+                "WHERE (c.creator = ? OR c.mint IN (SELECT mint FROM nc_signer WHERE signer = ?)) AND o.taken_at < ? "
+                "AND o.max_price >= ? AND o.max_price <= ? ORDER BY o.max_price DESC LIMIT 1", (w, w, t, lo, hi)).fetchone()
+            if r:
+                return {"wallet": w, "symbol": r[0], "ath_usd": round(r[1] * P.SUPPLY * px)}
+        return None
+
+    def dev_plans(self, db, c: "Coin", now: float) -> None:
+        """Paper plans of the dev side at the coin's birth: DH / DHR (a dev wallet with a past high ATH), DS / DSR (the
+        create signed by another wallet than the creator)."""
+        from insiders.ncbot import ACTIVE
+        if {"DH", "DHR"} & ACTIVE:
+            rec = self.dev_record(db, [c.creator, c.signer], now)
+            if rec:
+                who = "ví bấm tạo" if rec["wallet"] == c.signer else "người tạo"
+                for plan in ("DH", "DHR"):
+                    self.bot.open_w(db, c, now, f"{who} từng có {rec['symbol'] or '?'} ATH ${rec['ath_usd'] / 1000:.1f}K", plan)
+        if c.signer and {"DS", "DSR"} & ACTIVE:
+            for plan in ("DS", "DSR"):
+                self.bot.open_w(db, c, now, f"ví bấm tạo {c.signer[:6]}… khác người tạo {c.creator[:6]}…", plan)
 
     def _trade(self, db, e, sig, slot, seen) -> list:
         c = self.coins.get(e["mint"])

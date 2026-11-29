@@ -109,3 +109,12 @@ def test_a_create_signed_by_another_wallet_keeps_both_apart(tmp_path):
     di.stats_c.clear()
     di.for_list(other)
     assert other[0]["dev"]["coins"] == 1 and other[0]["dev"]["signed_for_others"] == 1
+
+
+def test_an_impossible_curve_peak_is_not_an_ath(tmp_path):
+    st = store(tmp_path)
+    st.db.execute("INSERT INTO nc_coin (mint, symbol, creator, t_create, price, signals) VALUES ('bad', 'BAD', 'devA', 50, 1e-9, '[]')")
+    st.db.execute("INSERT INTO nc_obs (mint, horizon, t, taken_at, max_price) VALUES ('bad', '1h', 60, 60, 9e-7)")   # 900 SOL MC
+    st.db.commit()
+    d = D.DevInfo(st, sol_usd=lambda: PX).for_coin("devA", "new")
+    assert d["ath_best_usd"] == 30_000 and next(x for x in d["recent"] if x["mint"] == "bad")["ath_usd"] is None
