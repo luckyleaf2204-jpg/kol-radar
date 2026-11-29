@@ -299,3 +299,19 @@ def test_a_builder_hit_is_shown_but_not_bought(tmp_path):
     e.step(drain(e))
     assert len(st.q("SELECT * FROM nc_signal WHERE kind='DEV_WATCH'")) == 1
     assert st.q("SELECT * FROM nc_paper WHERE cfg='W'") == []
+
+
+def test_the_page_marks_the_groups_new_coin_not_a_builders(tmp_path):
+    for role, want in (("network", True), ("builder", False)):
+        st, e = eng(tmp_path / role)
+        e.sol_usd = 250.0
+        watch(e, st, DEV, role=role)
+        e.put("c", 100, logs(create()), T0 + 1)
+        e.step(drain(e))
+        assert (DW.group_mints(st, 0) == [MINT]) is want
+        rows = [{"mint": MINT, "t_create": T0 + 1}]
+        DW.group_list(st, rows)
+        assert ("grp" in rows[0]) is want
+        if want:
+            g = rows[0]["grp"]
+            assert g["how"] == "creator" and g["role"] == "network" and g["old"] == "OLD" and g["wallet"] == DEV

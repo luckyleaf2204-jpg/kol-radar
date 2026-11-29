@@ -482,6 +482,16 @@ def nc_get(nc, store, path: str, raw: str) -> tuple[int, object]:
                           sol_usd=eng.sol_usd)
             except Exception as e:
                 print(f"[nc] copy list: {type(e).__name__}: {e}", flush=True)
+        if eng is not None and getattr(eng, "dw", None) is not None:
+            try:                                                # c["grp"]: the traced group made / bought this coin at launch
+                from insiders.devwatch import group_list, group_mints
+                have = {r["mint"] for r in rows}
+                more = [m for m in group_mints(st, time.time() - age) if m not in have]
+                if more:
+                    rows += N.coins(st, age, limit, eng.book, mints=more)
+                group_list(st, rows)
+            except Exception as e:
+                print(f"[nc] group list: {type(e).__name__}: {e}", flush=True)
         di = getattr(eng, "devinfo", None) if eng else None
         if di is not None:
             try:

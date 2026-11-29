@@ -10,7 +10,8 @@ const LS = {
 // the strongest opportunity label wins; RISK is never an opportunity label
 const PRIORITY = ["DEV_WATCH", "HIGH_ALERT", "SMART_MONEY", "MULTI_WALLET", "EARLY_BUY", "NEW"];
 const TXT = { HIGH_ALERT: "HIGH ALERT", SMART_MONEY: "SMART", MULTI_WALLET: "MULTI", EARLY_BUY: "EARLY BUY", NEW: "NEW", RISK: "RỦI RO", DEV_WATCH: "DEV CŨ" };
-const CHIPS = [["FOCUS", "⭐ Đáng chú ý"], ["", "Tất cả"], ["EARLY_BUY", "Early Buy"], ["SMART_MONEY", "Smart Money"], ["HIGH_ALERT", "High Alert"], ["RISK", "Rủi ro"]];
+const CHIPS = [["FOCUS", "⭐ Đáng chú ý"], ["GROUP", "🧬 Nhóm ra coin"], ["", "Tất cả"], ["EARLY_BUY", "Early Buy"], ["SMART_MONEY", "Smart Money"], ["HIGH_ALERT", "High Alert"], ["RISK", "Rủi ro"]];
+const GRP_AGE = 7200;                                        // a coin the traced group made / bought at launch: 2 h in "Đáng chú ý"
 const COPY_AGE = 7200;                                       // a coin a copied trader (cupsey) traded stays in "Đáng chú ý" 2 h
 const FOCUS_AGE = 900;                                     // "Đáng chú ý": Smart Money bought, no risk warning, younger than 15 min
 const TWO_AGE = 7200;                                      // >= 2 watched wallets in one coin: kept in "Đáng chú ý" for its whole window
@@ -84,7 +85,8 @@ function bind() {
 }
 function pass(c) {
   if (now() - c.t_create > F.age) return false;
-  if (F.sig === "FOCUS") return (c.copy && c.copy.some((a) => now() - (a.last_t || 0) < COPY_AGE)) || (two(c) && now() - c.t_create < TWO_AGE) || (c.score && now() - c.t_create < 1800) ||
+  if (F.sig === "GROUP") return !!c.grp;
+  if (F.sig === "FOCUS") return (c.grp && now() - c.t_create < GRP_AGE) || (c.copy && c.copy.some((a) => now() - (a.last_t || 0) < COPY_AGE)) || (two(c) && now() - c.t_create < TWO_AGE) || (c.score && now() - c.t_create < 1800) ||
     (c.signals.includes("SMART_MONEY") && !c.signals.includes("RISK") && now() - c.t_create < FOCUS_AGE);
   if (F.sig === "RISK" ? !c.signals.includes("RISK") : F.sig && !c.signals.includes(F.sig)) return false;
   if (Number(F.minsol) && (c.buy_sol || 0) < Number(F.minsol)) return false;
@@ -174,6 +176,13 @@ function devOne(d, label) {
   const best = d.ath_best_usd ? `ATH cao nhất ${d.ath_best_grad ? "≥" : ""}${kusd(d.ath_best_usd)}${d.ath_best_symbol ? ` (${esc(d.ath_best_symbol)})` : ""}` : "chưa có ATH";
   return `<div class="devl">${who} ${d.coins} coin${signed} · <span class="${cls}">${d.wins} coin ATH ≥$20K${d.win_rate !== null ? ` (${fmt(d.win_rate * 100, 0)}%)` : ""}</span> · ${best} · trung vị ${kusd(d.ath_median_usd)} · ${devFacts(d)}</div>`;
 }
+// the traced group (insiders.devwatch, not builders): who, how, which old coin
+function grpLine(c) {
+  const g = c.grp;
+  if (!g) return "";
+  const role = { creator: "ví tạo coin cũ", funder: "ví cấp vốn cũ", cohort: "ví nhóm", network: "ví mạng nhóm", child: "ví con của nhóm" }[g.role] || g.role;
+  return `<div class="grl">🧬 <b>NHÓM RA COIN</b> · ${esc(g.how_txt)} · ${role} <a href="https://solscan.io/account/${esc(g.wallet)}" target="_blank" rel="noopener">${short(g.wallet, 5)}</a>${g.old ? ` (${esc(g.old)})` : ""} · ${fmt(Math.max(0, g.t - c.t_create), 0)}s sau khi tạo</div>`;
+}
 function devLine(c) {
   if (!c.dev_signer) return devOne(c.dev, "DEV");
   return devOne(c.dev, "NGƯỜI TẠO") + devOne(c.dev_signer, "VÍ BẤM TẠO") +
@@ -212,7 +221,7 @@ function row(c) {
   return `<div class="${cls}" data-m="${c.mint}">
     <div class="cn"><div class="sym">${esc(c.symbol || "?")}${two(c) ? ` <span class="twob">${c.smart} VÍ THEO DÕI</span>` : ""}</div>
       <div class="nm">${esc(c.name)} · <span class="age" data-t="${c.t_create}">${age(now() - c.t_create)}</span></div>
-      ${copyLine(c)}<div class="fb">${firstBuy(c)}</div>${devLine(c)}${c.score ? `<div class="sline"><span class="scb">ĐIỂM ${c.score.score}</span> phút ${fmt(c.score.minute, 0)} · ${c.score.why.map(esc).join(" · ")}</div>` : ""}${c.watch ? `<div class="wline">${watchLine(c)}</div>` : ""}${F.sig === "FOCUS" && c.smart_ev ? `<div class="why">${reason(c)}</div>` : ""}
+      ${grpLine(c)}${copyLine(c)}<div class="fb">${firstBuy(c)}</div>${devLine(c)}${c.score ? `<div class="sline"><span class="scb">ĐIỂM ${c.score.score}</span> phút ${fmt(c.score.minute, 0)} · ${c.score.why.map(esc).join(" · ")}</div>` : ""}${c.watch ? `<div class="wline">${watchLine(c)}</div>` : ""}${F.sig === "FOCUS" && c.smart_ev ? `<div class="why">${reason(c)}</div>` : ""}
       ${F.sig === "FOCUS" ? (S.det[c.mint] && S.det[c.mint].d ? socials(S.det[c.mint].d, true) : `<div class="soc"><span class="no">đang tải X / dev…</span></div>`) : ""}</div>
     <div class="sgc"><span class="pr ${p}">${TXT[p]}</span></div>
     <div class="num" data-l="MC">${mc}</div><div class="num ${c.liq_sol ? "" : "z"}" data-l="Liq">${usd(c.liq_sol)}</div><div class="num ${vol ? "" : "z"}" data-l="Vol">${usd(vol)}</div>
@@ -221,7 +230,7 @@ function row(c) {
 }
 function render() {
   const rows = S.coins.filter(pass);
-  if (F.sig === "FOCUS") rows.sort((a, b) => (!!b.copy - !!a.copy) || (two(b) - two(a)) || (((b.score || {}).score || 0) - ((a.score || {}).score || 0)));   // copied trader, >= 2 groups, then score   // >= 2 groups, then score
+  if (F.sig === "FOCUS" || F.sig === "GROUP") rows.sort((a, b) => (!!b.grp - !!a.grp) || (F.sig === "GROUP" && (b.t_create - a.t_create)) || (!!b.copy - !!a.copy) || (two(b) - two(a)) || (((b.score || {}).score || 0) - ((a.score || {}).score || 0)));   // copied trader, >= 2 groups, then score   // >= 2 groups, then score
   $("#rows").innerHTML = (F.sig === "FOCUS" ? `<div class="focusnote" style="padding:12px 20px 0"><span class="twob">XANH</span> = từ 2 ví theo dõi trở lên cùng mua (giữ trong mục này 120 phút, kể cả khi có cảnh báo rủi ro). Còn lại: có 1 ví Smart Money mua, không có cảnh báo rủi ro, dưới 15 phút tuổi. Đây là danh sách để theo dõi, không phải lệnh mua.</div>` : "") +
     rows.slice(0, 250).map(row).join("");
   if (F.sig === "FOCUS") {                                  // a handful of coins: fetch their project / dev facts, then redraw
@@ -259,6 +268,14 @@ function alerts(coins) {
           $("#toast a[data-open]").onclick = (e) => { e.preventDefault(); openCoin(c.mint); };
           if (F.snd) beep();
         }
+      }
+    }
+    if (c.grp && !S.alerted.has(c.mint + ":grp")) {          // the traced group made / bought a new coin: toast + sound
+      S.alerted.add(c.mint + ":grp");
+      if (!S.first) {
+        toast(`🧬 <b>NHÓM RA COIN</b> <b>${esc(c.symbol)}</b> · ${esc(c.grp.how_txt)} · ${age(now() - c.t_create)} <a href="#" data-open="${c.mint}">xem</a>`);
+        $("#toast a[data-open]").onclick = (e) => { e.preventDefault(); openCoin(c.mint); };
+        if (F.snd) beep();
       }
     }
     for (const k of ["HIGH_ALERT", "SMART_MONEY"]) {

@@ -422,3 +422,31 @@ def hits(store, limit: int = 100) -> dict:
     rows = store.q("SELECT * FROM dev_hit ORDER BY t DESC LIMIT ?", (limit,))
     w = store.q("SELECT role, status, COUNT(*) AS n FROM dev_watch GROUP BY role, status")
     return {"hits": rows, "watch": w}
+
+
+GROUP_ROLES = ("creator", "funder", "cohort", "network", "child")   # the traced group; builders are any $50K coin's makers
+
+
+def group_mints(store, since: float) -> list[str]:
+    """Coins the traced group made or bought at launch since `since` (not builders, not junk makers)."""
+    return [r["mint"] for r in store.q(
+        "SELECT DISTINCT h.mint FROM dev_hit h JOIN dev_watch w ON w.wallet=h.matched WHERE h.t>=? AND h.how<>'spam' "
+        f"AND w.role IN ({','.join('?' * len(GROUP_ROLES))}) AND h.mint NOT IN (SELECT mint FROM dev_hit WHERE how='spam')",
+        (since, *GROUP_ROLES))]
+
+
+def group_list(store, coins: list[dict]) -> None:
+    """c["grp"] on the page's coins: the group's hit (how, which wallet, its old coin), shown in "Nhóm ra coin" + alerted."""
+    by = {c["mint"]: c for c in coins}
+    if not by:
+        return
+    ms = list(by)
+    for i in range(0, len(ms), 500):
+        part = ms[i:i + 500]
+        spam = {r["mint"] for r in store.q(f"SELECT mint FROM dev_hit WHERE how='spam' AND mint IN ({','.join('?' * len(part))})", part)}
+        for r in store.q(f"SELECT h.mint, h.t, h.how, h.matched, h.note, w.role, w.symbol FROM dev_hit h JOIN dev_watch w ON w.wallet=h.matched "
+                         f"WHERE h.how<>'spam' AND h.mint IN ({','.join('?' * len(part))}) ORDER BY h.t", part):
+            if r["role"] not in GROUP_ROLES or r["mint"] in spam or "grp" in by[r["mint"]]:
+                continue
+            by[r["mint"]]["grp"] = {"t": r["t"], "how": r["how"], "how_txt": HOW.get(r["how"], r["how"]), "wallet": r["matched"],
+                                    "role": r["role"], "old": r["symbol"], "why": r["note"]}
