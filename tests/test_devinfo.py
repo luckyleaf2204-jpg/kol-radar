@@ -33,27 +33,40 @@ def test_record_uses_ath_and_leaves_the_coin_itself_out(tmp_path):
 
 
 def test_followers_and_sol_come_from_the_side_thread(tmp_path):
-    calls = []
+    calls, fail = [], [True]
 
-    class PI:
-        def user(self, a):
-            calls.append(a)
-            return {"username": "bob", "followers": 1234, "x": "bobx"} if a == "devA" else None
+    def get_user(url):
+        calls.append(url)
+        if url.endswith("/devA"):
+            if fail[0]:
+                raise OSError("timed out")                      # network trouble: unknown, asked again later
+            return {"username": "bob", "followers": 1234, "x_username": "bobx"}
+        return None                                             # 404: the wallet has no pump.fun profile
 
     def rpc(method, params):
         assert method == "getMultipleAccounts" and len(params[0]) <= 100
         return {"value": [{"lamports": 2_500_000_000} if w == "devA" else None for w in params[0]]}
-    di = D.DevInfo(store(tmp_path), sol_usd=lambda: PX, pumpinfo=PI(), rpc=rpc, sleep=lambda s: None)
+    t = [1000.0]
+    di = D.DevInfo(store(tmp_path), sol_usd=lambda: PX, pumpinfo=True, rpc=rpc, sleep=lambda s: None, get_user=get_user,
+                   now=lambda: t[0])
     rows = [{"mint": "new", "creator": "devA"}, {"mint": "b1", "creator": "devB"}]
     di.for_list(rows)
     assert rows[0]["dev"]["followers"] is None and not rows[0]["dev"]["profile_known"]   # the page never waits
-    assert di.work() == 2
+    assert di.work() == 3                                        # 2 SOL in one call + the newest profile (devA)
+    assert di.work() == 1 and di.work() == 0                    # devB's profile, then nothing
     di.for_list(rows)
     a, b = rows[0]["dev"], rows[1]["dev"]
-    assert a["followers"] == 1234 and a["username"] == "bob" and a["sol"] == 2.5 and a["sol_usd"] == 250.0
-    assert b["profile_known"] and b["followers"] is None and b["sol"] == 0.0
+    assert a["sol"] == 2.5 and a["sol_usd"] == 250.0 and not a["profile_known"] and a["followers"] is None   # error: unknown
+    assert b["profile_known"] and not b["has_profile"] and b["followers"] == 0 and b["sol"] == 0.0
+    fail[0] = False
     di.for_list(rows)
-    assert di.work() == 0 and len(calls) == 2                   # cached: no second call
+    assert di.work() == 1                                        # devA asked again
+    di.for_list(rows)
+    a = rows[0]["dev"]
+    assert a["has_profile"] and a["followers"] == 1234 and a["username"] == "bob" and a["x"] == "bobx"
+    n = len(calls)
+    di.for_list(rows)
+    assert di.work() == 0 and len(calls) == n                    # cached: no new call
 
 
 def test_tokens_only_when_balances_are_given(tmp_path):

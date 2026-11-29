@@ -149,7 +149,7 @@ const kusd = (v) => v === null || v === undefined ? "–" : v >= 1e6 ? `$${fmt(v
 function devFacts(d) {
   const out = [];
   if (d.username) out.push(`${esc(d.username)}${d.x ? ` (𝕏 @${esc(d.x)})` : ""}`);
-  out.push(d.profile_known ? `${fmt(d.followers || 0, 0)} follower` : `follower …`);
+  out.push(!d.profile_known ? `follower …` : d.has_profile ? `${fmt(d.followers || 0, 0)} follower` : `chưa có hồ sơ pump.fun`);
   out.push(d.sol === null || d.sol === undefined ? "SOL …" : `ví ${fmt(d.sol, 2)} SOL${d.sol_usd ? ` (${kusd(d.sol_usd)})` : ""}`);
   return out.join(" · ");
 }
@@ -167,7 +167,7 @@ function devPanel(c) {
   const tiles = [["Coin đã tạo", d.coins], [`ATH ≥ ${kusd(d.win_usd)}`, `${d.wins}${d.win_rate !== null ? ` (${fmt(d.win_rate * 100, 0)}%)` : ""}`],
     ["ATH cao nhất", d.ath_best_usd ? `${d.ath_best_grad ? "≥" : ""}${kusd(d.ath_best_usd)}` : "–"], ["ATH trung vị", kusd(d.ath_median_usd)],
     ["≥ $10K / $50K / $100K", `${d.n10k} / ${d.n50k} / ${d.n100k}`], ["Dev đã bán", `${d.dev_sold} coin`],
-    ["Follower pump.fun", d.profile_known ? fmt(d.followers || 0, 0) : "đang tải…"],
+    ["Follower pump.fun", !d.profile_known ? "đang tải…" : d.has_profile ? fmt(d.followers || 0, 0) : "chưa có hồ sơ"],
     ["SOL trong ví", d.sol === null || d.sol === undefined ? "đang tải…" : `${fmt(d.sol, 2)}${d.sol_usd ? ` (${kusd(d.sol_usd)})` : ""}`],
     ["Token đang giữ", d.tokens_usd !== undefined && d.tokens_usd !== null ? kusd(d.tokens_usd) : (d.tokens_note ? esc(d.tokens_note) : "–")],
     ["Tổng tài sản", d.total_usd ? kusd(d.total_usd) : "–"]];

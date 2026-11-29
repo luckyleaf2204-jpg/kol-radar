@@ -12,7 +12,6 @@ dev's pump.fun followers, and what the dev holds now.
 Our history starts when the stream started (a few days), and most devs use a fresh wallet per coin."""
 from __future__ import annotations
 
-import queue
 import threading
 import time
 
@@ -32,15 +31,20 @@ def _rq(store):
 
 
 class DevInfo:
-    def __init__(self, store, sol_usd=lambda: None, pumpinfo=None, rpc=None, now=time.time, sleep=time.sleep):
+    def __init__(self, store, sol_usd=lambda: None, pumpinfo=None, rpc=None, now=time.time, sleep=time.sleep, get_user=None):
+        """pumpinfo: truthy = fetch pump.fun profiles (get_user, default insiders.pumpinfo._get: 404 -> None)."""
+        from insiders.pumpinfo import _get
         self.s, self.sol_usd, self.pi, self.rpc, self.now, self.sleep = store, sol_usd, pumpinfo, rpc, now, sleep
+        self.get_user = get_user or _get
+        self.sol_todo: set[str] = set()
+        self.prof_todo: list[str] = []
+        self.prof_set: set[str] = set()
+        self.backoff = PROFILE_GAP_S
         self.stats_c: dict[str, tuple[float, dict]] = {}
         self.prof: dict[str, tuple[float, dict | None]] = {}
         self.sol: dict[str, tuple[float, float | None]] = {}
-        self.q: queue.Queue = queue.Queue(maxsize=5000)
-        self.asked: set[str] = set()
         self.lock = threading.Lock()
-        self.stat = {"profiles": 0, "profile_errors": 0, "sol_calls": 0, "sol_errors": 0, "queue": 0}
+        self.stat = {"profiles": 0, "profile_errors": 0, "profile_error": None, "sol_calls": 0, "sol_errors": 0, "queue": 0}
 
     # ------------------------------------------------------------------ coins and ATH (our data)
     def raw(self, creators) -> dict[str, list[dict]]:
@@ -94,69 +98,79 @@ class DevInfo:
 
     # ------------------------------------------------------------------ followers and SOL (side thread)
     def ask(self, creators) -> None:
-        for c in creators:
-            if c and c not in self.asked and self._stale(c):
-                self.asked.add(c)
-                try:
-                    self.q.put_nowait(c)
-                except queue.Full:
-                    self.asked.discard(c)
-                    break
-        self.stat["queue"] = self.q.qsize()
-
-    def _stale(self, c) -> bool:
+        """Queue the dev wallets of the page: SOL in batches of 100 (fast), profiles one by one, newest asked first."""
         now = self.now()
-        p, s = self.prof.get(c), self.sol.get(c)
-        return not p or now >= p[0] or not s or now - s[0] >= SOL_TTL_S
+        with self.lock:
+            for c in reversed([c for c in creators if c]):        # the list is newest first: the newest ends on top
+                s, p = self.sol.get(c), self.prof.get(c)
+                if not s or now - s[0] >= SOL_TTL_S:
+                    self.sol_todo.add(c)
+                if self.pi is not None and (not p or now >= p[0]) and c not in self.prof_set:
+                    self.prof_todo.append(c)
+                    self.prof_set.add(c)
+            if len(self.prof_todo) > 3000:                      # old asks are dropped first
+                drop = self.prof_todo[:-3000]
+                self.prof_todo = self.prof_todo[-3000:]
+                self.prof_set.difference_update(drop)
+            self.stat["queue"] = len(self.prof_todo)
 
     def facts(self, c: str) -> dict:
-        """What is known now (never waits): followers / username / X, SOL and its USD."""
+        """What is known now (never waits): followers / username / X, SOL and its USD. profile: None = not known yet,
+        False = the wallet has no pump.fun profile, else the profile."""
         p, s, px = self.prof.get(c), self.sol.get(c), self.sol_usd()
         prof = p[1] if p else None
         sol = s[1] if s else None
-        return {"profile_known": p is not None, "username": (prof or {}).get("username"), "followers": (prof or {}).get("followers"),
+        return {"profile_known": p is not None, "has_profile": bool(prof), "username": (prof or {}).get("username"),
+                "followers": (prof or {}).get("followers") if prof else (0 if p else None),
                 "x": (prof or {}).get("x"), "sol": sol, "sol_usd": round(sol * px, 2) if sol is not None and px else None,
                 "sol_t": s[0] if s else None}
 
-    def work(self, batch_max: int = 100) -> int:
-        """One round of the side thread: SOL for up to 100 queued dev wallets (one call), then their profiles."""
-        todo = []
-        while len(todo) < batch_max:
+    def _profile(self, c: str):
+        """pump.fun profile: dict, False (404: no profile), or raises (network / rate limit: asked again later)."""
+        from insiders.pumpinfo import API
+        d = self.get_user(f"{API}/users/{c}")
+        if not isinstance(d, dict) or not d.get("username"):
+            return False
+        return {"username": d.get("username"), "followers": d.get("followers"), "x": d.get("x_username")}
+
+    def work(self) -> int:
+        """One round of the side thread: SOL of up to 100 queued wallets (one call), then ONE profile (the newest)."""
+        n = 0
+        with self.lock:
+            part = list(self.sol_todo)[:100]
+            self.sol_todo.difference_update(part)
+        if part and self.rpc:
             try:
-                todo.append(self.q.get_nowait())
-            except queue.Empty:
-                break
-        if not todo:
-            return 0
-        now = self.now()
-        need_sol = [c for c in todo if not self.sol.get(c) or now - self.sol[c][0] >= SOL_TTL_S]
-        if need_sol and self.rpc:
-            try:
-                res = self.rpc("getMultipleAccounts", [need_sol, {"encoding": "base64", "dataSlice": {"offset": 0, "length": 0}}]) or {}
+                res = self.rpc("getMultipleAccounts", [part, {"encoding": "base64", "dataSlice": {"offset": 0, "length": 0}}]) or {}
                 self.stat["sol_calls"] += 1
-                for c, acc in zip(need_sol, res.get("value") or []):
+                for c, acc in zip(part, res.get("value") or []):
                     self.sol[c] = (self.now(), round(int((acc or {}).get("lamports") or 0) / 1e9, 4))
             except Exception:
                 self.stat["sol_errors"] += 1
-        for c in todo:
-            p = self.prof.get(c)
-            if self.pi and (not p or self.now() >= p[0]):
-                try:
-                    u = self.pi.user(c)
-                    self.prof[c] = (self.now() + (PROFILE_TTL_S if u else PROFILE_MISS_TTL_S), u)
-                    self.stat["profiles"] += 1
-                except Exception:
-                    self.stat["profile_errors"] += 1
-                self.sleep(PROFILE_GAP_S)
-            self.asked.discard(c)
-        if len(self.prof) > 50000:
-            for k in sorted(self.prof, key=lambda k: self.prof[k][0])[:10000]:
-                del self.prof[k]
-        if len(self.sol) > 50000:
-            for k in sorted(self.sol, key=lambda k: self.sol[k][0])[:10000]:
-                del self.sol[k]
-        self.stat["queue"] = self.q.qsize()
-        return len(todo)
+            n += len(part)
+        with self.lock:
+            c = self.prof_todo.pop() if self.prof_todo else None
+            if c:
+                self.prof_set.discard(c)
+            self.stat["queue"] = len(self.prof_todo)
+        if c:
+            try:
+                u = self._profile(c)
+                self.prof[c] = (self.now() + (PROFILE_TTL_S if u else PROFILE_MISS_TTL_S), u)
+                self.stat["profiles"] += 1
+                self.backoff = PROFILE_GAP_S
+            except Exception as e:                              # not known: shown as unknown, asked again later
+                self.stat["profile_errors"] += 1
+                self.stat["profile_error"] = type(e).__name__
+                self.backoff = min(300.0, self.backoff * 2)
+            self.sleep(self.backoff)
+            n += 1
+        with self.lock:
+            for d in (self.prof, self.sol):
+                if len(d) > 50000:
+                    for k in sorted(d, key=lambda k: d[k][0])[:10000]:
+                        del d[k]
+        return n
 
     def run_forever(self, stop: threading.Event) -> None:
         while not stop.is_set():
