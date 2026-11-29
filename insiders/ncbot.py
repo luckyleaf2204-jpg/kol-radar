@@ -130,9 +130,9 @@ CONFIGS = {                                                    # exit plans; A, 
     "D": {"tp": 3.0, "sl": 0.50, "hold": 3600, "label": "(cũ) chốt x3 · cắt -50% · 60 phút"},
 }
 OPEN_PLANS = ("E", "B", "DD")
-# plans that still OPEN new paper positions (2026-11-29 owner: the dev plans DH..DFR, W and XPY are off: no lift); positions
+# plans that still OPEN new paper positions (2026-11-29 owner: the dev plans DH..DFR, XPY are off: no lift; W back on for the group wallets only, 1 Dec launch); positions
 # already open run to their exit. NC_PLANS="E,B,..." brings others back.
-ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,X2,XB,XB30,XA,XAV,XRS,CP,CP0").split(",") if x.strip())
+ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,X2,XB,XB30,XA,XAV,XRS,CP,CP0,W").split(",") if x.strip())
 DD_MC_USD = float(os.environ.get("NC_DD_MC_USD") or 10_000)
 DD_SNIPER_WALLETS, DD_SNIPER_SHARE, DD_SNIPER_MIN = 2, 0.03, 0.001   # >= 2 wallets each holding >= 0.1 %, together >= 3 %
 DD_WAIT_S, DD_META_S = 1800, 25                                 # longest wait for the snipers; for the metadata / X check

@@ -268,7 +268,8 @@ class DevWatch:
             self.watch[creator] = row
             self.stat["watched"] = len(self.watch)
         self.stat["hits"] += 1
-        engine.bot.open_w(db, c, now, why)
+        if info.get("role") != "builder":                     # paper W: the group's own wallets only (owner 2026-11-29);
+            engine.bot.open_w(db, c, now, why)                  # builders (any $50K coin's makers) are shown, not bought
         minute = max(0.0, (now - c.t0) / 60)
         return [{"kind": "DEV_WATCH", "mint": c.mint, "symbol": c.row.get("symbol"), "name": c.row.get("name"), "minute": minute, "why": why}]
 

@@ -289,3 +289,13 @@ def test_an_exchange_never_becomes_a_child_and_old_ones_go_off(tmp_path):
     e.dw.watch[KID] = {"wallet": KID, "role": "network"}                  # a watched hub funding a creator: no hit
     e.dw.rpc = FakeRpc({DEV: KID}, busy={KID})
     assert e.dw.check(DEV, None) is None
+
+
+def test_a_builder_hit_is_shown_but_not_bought(tmp_path):
+    st, e = eng(tmp_path)
+    e.sol_usd = 250.0
+    watch(e, st, DEV, role="builder")                         # the maker of some $50K coin, not the group
+    e.put("c", 100, logs(create()), T0 + 1)
+    e.step(drain(e))
+    assert len(st.q("SELECT * FROM nc_signal WHERE kind='DEV_WATCH'")) == 1
+    assert st.q("SELECT * FROM nc_paper WHERE cfg='W'") == []
