@@ -77,3 +77,35 @@ def test_tokens_only_when_balances_are_given(tmp_path):
     assert "tokens_usd" not in di.for_coin("devA", "new")
     d = di.for_coin("devA", "new", Bal())
     assert d["tokens_usd"] == 50.0 and d["total_usd"] == 300.0 and d["tokens"][0]["symbol"] == "X"
+
+
+def test_a_create_signed_by_another_wallet_keeps_both_apart(tmp_path):
+    """pump.fun CreateEvent: user (signs the create) != creator. Both are the dev side; the page shows them apart."""
+    import base64
+    import struct
+
+    from test_newcoins import CURVE, DEV, MINT, T0, W, drain, eng, key, logs, s, trade
+    from insiders import pumplog as P
+    signer = W[5]
+    b = P.CREATE + s("Megan Fox") + s("FOX") + s("ipfs://x") + key(MINT) + key(CURVE) + key(signer) + key(DEV) + \
+        struct.pack("<q", T0) + struct.pack("<QQ", 1_073_000_000_000_000, 30_000_000_000)
+    st, e = eng(tmp_path)
+    e.put("c", 100, logs("Program data: " + base64.b64encode(b).decode()), T0 + 1)
+    e.put("b1", 101, logs(trade(signer, 1.0, 1000, ts=T0 + 2)), T0 + 3)
+    e.put("b2", 102, logs(trade(W[0], 0.5, 400, ts=T0 + 4)), T0 + 5)
+    e.step(drain(e))
+    assert st.q("SELECT signer FROM nc_signer WHERE mint=?", (MINT,)) == [{"signer": signer}]
+    assert st.q("SELECT creator FROM nc_coin WHERE mint=?", (MINT,))[0]["creator"] == DEV
+    tr = {r["wallet"]: r["dev"] for r in st.q("SELECT wallet, dev FROM nc_trade WHERE mint=?", (MINT,))}
+    assert tr == {signer: 1, W[0]: 0}                            # the signer's buy is a dev buy, not an outside buyer
+    c = e.coins[MINT]
+    assert signer not in c.buyers and W[0] in c.buyers
+    di = D.DevInfo(st, sol_usd=lambda: PX)
+    rows = [{"mint": MINT, "creator": DEV}]
+    di.for_list(rows)
+    assert rows[0]["dev"]["wallet"] == DEV and rows[0]["dev_signer"]["wallet"] == signer
+    assert di.signer_for_coin(MINT)["wallet"] == signer
+    other = [{"mint": "zzz", "creator": signer}]                  # the signer's own record counts the coin it signed
+    di.stats_c.clear()
+    di.for_list(other)
+    assert other[0]["dev"]["coins"] == 1 and other[0]["dev"]["signed_for_others"] == 1

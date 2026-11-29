@@ -298,6 +298,10 @@ WAL_LIMIT_BYTES = 64 * 1024 * 1024
 # migration would first copy the whole multi-GB database). 2026-11-28: without them the New Coins status (COUNT over
 # nc_obs) and the coin detail (a creator's coins) scanned whole tables under the store lock: requests queued (502).
 ENSURE_INDEXES = (
+    # 2026-11-29: the wallet that signed a coin's create when it is NOT the creator (~9 % of pump.fun creates: a launch
+    # service / another wallet of the same person). A new side table, no row or column of an existing table changes.
+    "CREATE TABLE IF NOT EXISTS nc_signer (mint TEXT PRIMARY KEY, signer TEXT)",
+    "CREATE INDEX IF NOT EXISTS ncsg_signer ON nc_signer (signer)",
     "CREATE INDEX IF NOT EXISTS nco_taken ON nc_obs (taken_at)",
     "CREATE INDEX IF NOT EXISTS ncc_creator ON nc_coin (creator)",
 )

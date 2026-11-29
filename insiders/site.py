@@ -603,8 +603,9 @@ def nc_get(nc, store, path: str, raw: str) -> tuple[int, object]:
             di = getattr(eng, "devinfo", None) if eng else None
             if di is not None and d.get("creator"):
                 try:
-                    d["dev"] = di.for_coin(d["creator"], d["mint"],      # tokens only for the open panel (budgeted)
-                                          getattr(eng, "balances", None) if q.get("assets") == "1" else None)
+                    bal = getattr(eng, "balances", None) if q.get("assets") == "1" else None   # tokens: open panel only
+                    d["dev"] = di.for_coin(d["creator"], d["mint"], bal)
+                    d["dev_signer"] = di.signer_for_coin(d["mint"], bal)   # another wallet signed the create: apart
                 except Exception as e:
                     d["dev"] = {"error": type(e).__name__}
         return (200, d) if d else (404, {"error": "coin"})

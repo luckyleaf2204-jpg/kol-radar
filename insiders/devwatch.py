@@ -166,8 +166,10 @@ class DevWatch:
         for x in c.tr:                                          # (t, wallet, buy, sol, tokens, price, slot, dev, sig)
             if x[2] and x[1] not in first:
                 first[x[1]] = x[8]
-        bundle = [w for w in sorted(c.tx_buyers | c.slot_buyers) if w not in BOTS and w != c.creator][:BUILDER_MAX]
-        ws = [(c.creator, c.row.get("create_sig"), "ví tạo coin")] + [(w, first.get(w), "ví bundle") for w in bundle]
+        signer = getattr(c, "signer", None)
+        bundle = [w for w in sorted(c.tx_buyers | c.slot_buyers) if w not in BOTS and w not in (c.creator, signer)][:BUILDER_MAX]
+        ws = [(c.creator, c.row.get("create_sig"), "ví tạo coin")] + ([(signer, c.row.get("create_sig"), "ví bấm tạo coin")] if signer else []) \
+            + [(w, first.get(w), "ví bundle") for w in bundle]
         try:
             self.bq.put_nowait((c.mint, c.row.get("symbol"), mc_usd, ws))
         except queue.Full:

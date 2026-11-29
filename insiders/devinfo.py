@@ -63,6 +63,12 @@ class DevInfo:
             by = {c: [] for c in part}
             for r in rows:
                 by[r["creator"]].append(r)
+            for r in _rq(self.s)(                                 # coins these wallets SIGNED for another creator
+                    "SELECT s.signer, c.mint, c.symbol, c.t_create, c.price, c.dev_sold, "
+                    "(SELECT MAX(o.max_price) FROM nc_obs o WHERE o.mint = c.mint) AS mx, "
+                    "(SELECT MAX(o.migrated) FROM nc_obs o WHERE o.mint = c.mint) AS grad "
+                    f"FROM nc_signer s JOIN nc_coin c ON c.mint = s.mint WHERE s.signer IN ({','.join('?' * len(part))})", part):
+                by[r["signer"]].append({**r, "signed": True})
             with self.lock:
                 for c, v in by.items():
                     self.stats_c[c] = (now, v)
@@ -81,7 +87,7 @@ class DevInfo:
             peak = max(r.get("mx") or 0, r.get("price") or 0)
             ath = round(peak * SUPPLY * px, 0) if px and peak else None
             items.append({"mint": r["mint"], "symbol": r.get("symbol"), "t_create": r.get("t_create"), "ath_usd": ath,
-                          "grad": bool(r.get("grad")), "dev_sold": bool(r.get("dev_sold"))})
+                          "grad": bool(r.get("grad")), "dev_sold": bool(r.get("dev_sold")), "signed": bool(r.get("signed"))})
         items.sort(key=lambda x: -(x["t_create"] or 0))
         known = [x for x in items if x["ath_usd"] is not None]
         wins = [x for x in known if x["ath_usd"] >= DEV_WIN_USD]
@@ -93,6 +99,7 @@ class DevInfo:
                 "ath_median_usd": aths[len(aths) // 2] if aths else None,
                 "n10k": sum(1 for a in aths if a >= 10_000), "n50k": sum(1 for a in aths if a >= 50_000),
                 "n100k": sum(1 for a in aths if a >= 100_000),
+                "signed_for_others": sum(1 for x in items if x["signed"]),
                 "dev_sold": sum(1 for x in items if x["dev_sold"]), "since": min((x["t_create"] for x in items if x["t_create"]), default=None),
                 "recent": items[:RECENT]}
 
@@ -182,22 +189,38 @@ class DevInfo:
                 stop.wait(2)
 
     # ------------------------------------------------------------------ what the page gets
+    def signers(self, mints) -> dict[str, str]:
+        """mint -> the wallet that signed its create, only where it is not the creator (insiders.newcoins nc_signer)."""
+        ms = [m for m in mints if m]
+        out = {}
+        for i in range(0, len(ms), 500):
+            part = ms[i:i + 500]
+            try:
+                out.update({r["mint"]: r["signer"] for r in _rq(self.s)(
+                    f"SELECT mint, signer FROM nc_signer WHERE mint IN ({','.join('?' * len(part))})", part)})
+            except Exception:                                   # an old database without the table
+                return {}
+        return out
+
     def for_list(self, coins: list[dict]) -> None:
-        """Adds c["dev"] (short: no coin list) to each coin of the list, in place. The coin itself is not part of its
-        own dev's record."""
+        """Adds c["dev"] (the creator; short: no coin list) to each coin of the list, in place, and c["dev_signer"] when
+        another wallet signed the create (two people, or two wallets: shown apart). A coin is not part of its own record."""
+        sg = self.signers([c.get("mint") for c in coins])
         cr = [c.get("creator") for c in coins]
-        raw, px = self.raw(cr), self.sol_usd()
-        self.ask(cr[:150])                                    # the newest coins first
+        raw, px = self.raw(cr + list(sg.values())), self.sol_usd()
+        self.ask([w for c in coins for w in (c.get("creator"), sg.get(c.get("mint"))) if w][:300])   # newest coins first
         for c in coins:
-            if c.get("creator") in raw:
-                s = self.summary(raw[c["creator"]], px, {c["mint"]})
-                s.pop("recent")
-                c["dev"] = {**s, **self.facts(c["creator"])}
+            for key, w in (("dev", c.get("creator")), ("dev_signer", sg.get(c.get("mint")))):
+                if w and w in raw:
+                    s = self.summary(raw[w], px, {c["mint"]})
+                    s.pop("recent")
+                    c[key] = {**s, **self.facts(w), "wallet": w}
 
     def for_coin(self, creator: str, mint: str, balances=None) -> dict:
+        """The creator's full record (+ tokens when balances is given); see signer_for_coin for the signing wallet."""
         st = self.summary(self.raw([creator]).get(creator) or [], self.sol_usd(), {mint})
         self.ask([creator])
-        out = {**st, **self.facts(creator), "win_usd": DEV_WIN_USD}
+        out = {**st, **self.facts(creator), "win_usd": DEV_WIN_USD, "wallet": creator}
         if balances is not None:
             try:
                 t = balances.tokens(creator)
@@ -208,3 +231,8 @@ class DevInfo:
             except Exception as e:
                 out["tokens_note"] = type(e).__name__
         return out
+
+    def signer_for_coin(self, mint: str, balances=None) -> dict | None:
+        """The wallet that signed this coin's create when it is not the creator: its own full record, or None."""
+        w = self.signers([mint]).get(mint)
+        return self.for_coin(w, mint, balances) if w else None

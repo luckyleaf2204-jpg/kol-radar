@@ -153,16 +153,21 @@ function devFacts(d) {
   out.push(d.sol === null || d.sol === undefined ? "SOL …" : `ví ${fmt(d.sol, 2)} SOL${d.sol_usd ? ` (${kusd(d.sol_usd)})` : ""}`);
   return out.join(" · ");
 }
-function devLine(c) {
-  const d = c.dev;
+function devOne(d, label) {
   if (!d) return "";
-  if (!d.coins) return `<div class="devl"><span class="k">DEV</span> <span class="dim">ví mới, chưa thấy coin nào khác</span> · ${devFacts(d)}</div>`;
+  const who = `<span class="k">${label}</span>`;
+  const signed = d.signed_for_others ? ` · <span class="warn">bấm tạo hộ ${d.signed_for_others} coin</span>` : "";
+  if (!d.coins) return `<div class="devl">${who} <span class="dim">ví mới, chưa thấy coin nào khác</span> · ${devFacts(d)}</div>`;
   const cls = d.wins ? "ok" : d.coins >= 5 ? "bad" : "warn";
   const best = d.ath_best_usd ? `ATH cao nhất ${d.ath_best_grad ? "≥" : ""}${kusd(d.ath_best_usd)}${d.ath_best_symbol ? ` (${esc(d.ath_best_symbol)})` : ""}` : "chưa có ATH";
-  return `<div class="devl"><span class="k">DEV</span> ${d.coins} coin · <span class="${cls}">${d.wins} coin ATH ≥$20K${d.win_rate !== null ? ` (${fmt(d.win_rate * 100, 0)}%)` : ""}</span> · ${best} · trung vị ${kusd(d.ath_median_usd)} · ${devFacts(d)}</div>`;
+  return `<div class="devl">${who} ${d.coins} coin${signed} · <span class="${cls}">${d.wins} coin ATH ≥$20K${d.win_rate !== null ? ` (${fmt(d.win_rate * 100, 0)}%)` : ""}</span> · ${best} · trung vị ${kusd(d.ath_median_usd)} · ${devFacts(d)}</div>`;
 }
-function devPanel(c) {
-  const d = c.dev;
+function devLine(c) {
+  if (!c.dev_signer) return devOne(c.dev, "DEV");
+  return devOne(c.dev, "NGƯỜI TẠO") + devOne(c.dev_signer, "VÍ BẤM TẠO") +
+    `<div class="devl"><span class="warn">⚠ Ví bấm tạo khác ví tạo coin: 2 ví (có thể 2 người hoặc 1 dịch vụ tạo coin thuê)</span></div>`;
+}
+function devPanelOne(d, title) {
   if (!d || d.error) return "";
   const tiles = [["Coin đã tạo", d.coins], [`ATH ≥ ${kusd(d.win_usd)}`, `${d.wins}${d.win_rate !== null ? ` (${fmt(d.win_rate * 100, 0)}%)` : ""}`],
     ["ATH cao nhất", d.ath_best_usd ? `${d.ath_best_grad ? "≥" : ""}${kusd(d.ath_best_usd)}` : "–"], ["ATH trung vị", kusd(d.ath_median_usd)],
@@ -174,12 +179,17 @@ function devPanel(c) {
   const toks = (d.tokens || []).length ? `<div class="dim" style="margin-top:6px">Token lớn nhất: ${d.tokens.slice(0, 5).map((t) => `${esc(t.symbol || short(t.mint))} ${kusd(t.usd)}`).join(" · ")}</div>` : "";
   const rows = (d.recent || []).map((o) => `<tr><td>${esc(o.symbol || "?")}</td><td class="r">${age(now() - o.t_create)} trước</td>
     <td class="r"><b>${o.ath_usd ? `${o.grad ? "≥" : ""}${kusd(o.ath_usd)}` : "–"}</b></td><td>${o.ath_usd >= d.win_usd ? '<span class="bd sm">≥$20K</span>' : ""}${o.grad ? '<span class="bd" title="Đã lên sàn: hệ thống không theo giá sau đó, ATH thật có thể cao hơn">LÊN SÀN</span>' : ""}${o.dev_sold ? '<span class="bd tx">DEV BÁN</span>' : ""}</td></tr>`).join("");
-  return `<h3>Dev của coin này</h3>
+  return `<h3>${title}</h3><div class="addr" style="margin-bottom:6px"><a href="https://solscan.io/account/${d.wallet}" target="_blank" rel="noopener">${esc(d.wallet || "")} ↗</a>${d.signed_for_others ? ` · <span style="color:var(--amber)">đã bấm tạo hộ ${d.signed_for_others} coin của ví khác</span>` : ""}</div>
     <div class="grid4">${tiles.map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${v}</div></div>`).join("")}</div>${toks}
     ${d.username ? `<div style="margin-top:6px"><span class="k">Hồ sơ pump.fun</span> ${esc(d.username)}${d.x ? ` · 𝕏 @${esc(d.x)}` : ""}</div>` : ""}
     ${rows ? `<div style="margin-top:8px"><span class="k">Các coin khác của dev (mới nhất trước, ATH hệ thống thấy)</span><table class="bt"><tbody>${rows}</tbody></table></div>`
       : `<div class="dim" style="margin-top:6px">Chưa thấy coin nào khác của ví này kể từ ${d.since ? age(now() - d.since) + " trước" : "khi luồng chạy"}: dev thường dùng ví mới cho mỗi coin.</div>`}
     <div class="dim" style="margin-top:6px">ATH = giá cao nhất hệ thống thấy trên curve × giá SOL hiện tại. Coin đã lên sàn ghi “≥”: sau khi lên sàn hệ thống không theo giá nữa. Lịch sử chỉ tính từ khi luồng bắt đầu chạy.</div>`;
+}
+function devPanel(c) {
+  if (!c.dev_signer) return devPanelOne(c.dev, "Dev của coin này");
+  return `<div class="riskbox" style="margin-top:12px">⚠ Coin này có 2 ví phía dev: <b>ví tạo coin</b> (creator, nhận phí creator) và <b>ví bấm tạo</b> (ký và trả phí lệnh tạo). Có thể là 2 người, hoặc 1 người dùng 2 ví / dịch vụ tạo coin thuê. Mua bán của cả 2 ví đều được tính là của dev.</div>` +
+    devPanelOne(c.dev, "Người tạo coin (creator)") + devPanelOne(c.dev_signer, "Ví bấm tạo coin (ký lệnh tạo)");
 }
 function row(c) {
   const p = primary(c);

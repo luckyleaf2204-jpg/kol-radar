@@ -164,7 +164,7 @@ def own_handle(handle: str | None, names: tuple) -> bool:
 
 def snipers_holding(c) -> tuple[int, float]:
     """Snipers (creation slot, the creation tx, first 5 s; not the dev) still holding: (wallets, share of supply)."""
-    ws = (c.snipe5 | c.slot_buyers | c.tx_buyers) - {c.creator}
+    ws = (c.snipe5 | c.slot_buyers | c.tx_buyers) - {c.creator, getattr(c, "signer", None)}
     held = [h for h in (c.hold.get(w, 0.0) for w in ws) if h >= DD_SNIPER_MIN * P.SUPPLY]
     return len(held), sum(held) / P.SUPPLY
 

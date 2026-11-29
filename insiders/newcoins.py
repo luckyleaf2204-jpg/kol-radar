@@ -203,7 +203,8 @@ class SmartBook:
 class Coin:
     __slots__ = ("mint", "creator", "t0", "seen", "buyers", "smart", "keys", "first_buy", "signals", "dev_tokens", "dev_sold",
                  "create_slot", "slot_buyers", "early_buyers", "row", "dirty", "tx_buyers", "snipe5", "maxp", "minp", "last_t",
-                 "migrated", "obs", "hold", "vs", "scored", "fchk", "tr", "pb", "xs_done", "xs_n", "mdone", "dwq", "bgq", "keep_tr")
+                 "migrated", "obs", "hold", "vs", "scored", "fchk", "tr", "pb", "xs_done", "xs_n", "mdone", "dwq", "bgq", "keep_tr",
+                 "signer")
 
     def __init__(self, row: dict):
         self.mint, self.creator, self.t0, self.row = row["mint"], row["creator"], row["t_create"], row
@@ -226,6 +227,11 @@ class Coin:
         self.dwq = False                                        # dev watch: the creator's funder was asked for
         self.bgq = False                                        # dev watch: the group behind this launch was traced
         self.keep_tr = False                                    # split allocation: keep the trades past 330 s
+        self.signer = row.get("signer")                         # the wallet that signed the create, when not the creator
+
+    def is_dev(self, w: str) -> bool:
+        """The creator, or the wallet that signed the create for it: both are the dev side of the coin."""
+        return w == self.creator or (self.signer is not None and w == self.signer)
 
 
 class Engine:
@@ -253,8 +259,10 @@ class Engine:
     # -- restart: coins younger than the window come back with their trades (no double count, keys rebuilt)
     def recover(self) -> None:
         cut = self.now() - WINDOW_S
+        signers = {r["mint"]: r["signer"] for r in self.s.q("SELECT s.mint, s.signer FROM nc_signer s JOIN nc_coin c ON c.mint = s.mint "
+                                                             "WHERE c.t_create >= ? AND c.closed=0", (cut,))}
         for row in self.s.q("SELECT * FROM nc_coin WHERE t_create >= ? AND closed=0", (cut,)):
-            c = Coin(row)
+            c = Coin({**row, "signer": signers.get(row["mint"])})
             for t in self.s.q("SELECT * FROM nc_trade WHERE mint=? ORDER BY t", (c.mint,)):
                 c.keys.add((t["sig"], t["wallet"], t["buy"]))
                 if t["buy"] and not t["dev"]:
@@ -424,6 +432,10 @@ class Engine:
         if db.execute("SELECT 1 FROM nc_coin WHERE mint=?", (e["mint"],)).fetchone():
             self.stat["dups"] += 1
             return
+        if e.get("user") and e["user"] != e["creator"]:       # signed by another wallet than the creator: kept apart
+            row["signer"] = e["user"]
+            db.execute("INSERT OR REPLACE INTO nc_signer (mint, signer) VALUES (?, ?)", (e["mint"], e["user"]))
+            self.stat["signer_diff"] = self.stat.get("signer_diff", 0) + 1
         c = Coin(row)
         self.coins[c.mint] = c
         self.stat["creates"] += 1
@@ -462,7 +474,7 @@ class Engine:
         if not e["sol"] and not e.get("vsol"):                # tokens moved, no SOL side: a curve quoted in another token
             if c.row["platform"] == "pump.fun":
                 c.row["platform"], c.row["price"], c.row["mc_sol"] = "pump.fun (quote khác SOL)", None, None
-        dev = e["user"] == c.creator
+        dev = c.is_dev(e["user"])
         smart = (not dev) and e["user"] in self.book.smart and (not e["buy"] or sol >= SMART_MIN_LIVE_SOL)   # small buys ignored
         db.execute("INSERT OR IGNORE INTO nc_trade VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                    (c.mint, sig, e["user"], int(e["buy"]), sol, tok, price, t, slot, seen, int(dev), int(smart)))
