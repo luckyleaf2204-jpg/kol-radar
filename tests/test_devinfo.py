@@ -118,3 +118,32 @@ def test_an_impossible_curve_peak_is_not_an_ath(tmp_path):
     st.db.commit()
     d = D.DevInfo(st, sol_usd=lambda: PX).for_coin("devA", "new")
     assert d["ath_best_usd"] == 30_000 and next(x for x in d["recent"] if x["mint"] == "bad")["ath_usd"] is None
+
+
+def test_new_coin_dev_wallets_rich_or_followed_call_the_paper_plans(tmp_path):
+    t = [1000.0]
+    hits = []
+
+    def rpc(method, params):
+        return {"value": [{"lamports": 25_000_000_000} if w == "rich" else {"lamports": 1_000_000} for w in params[0]]}
+
+    def get_user(url):
+        return {"username": "star", "followers": 4321} if url.endswith("/famous") else None
+    di = D.DevInfo(store(tmp_path), sol_usd=lambda: PX, pumpinfo=True, rpc=rpc, sleep=lambda s: None, get_user=get_user,
+                   now=lambda: t[0])
+    di.on_hit = lambda kind, mint, why, tc: hits.append((kind, mint, why))
+    di.on_create("m1", ["poor", "rich"], 999.0)                  # the signer holds 25 SOL
+    di.on_create("m2", ["famous", None], 999.5)
+    di.on_create("m3", ["nobody"], 999.7)
+    for _ in range(6):
+        di.work()
+    kinds = {(k, m) for k, m, _ in hits}
+    assert kinds == {("DB", "m1"), ("DF", "m2")}
+    why = dict(((k, m), w) for k, m, w in hits)
+    assert "ví bấm tạo có 25.0 SOL" in why[("DB", "m1")] and "4,321 follower" in why[("DF", "m2")]
+    assert di.stat["born"] == 3 and di.stat["born_sol_checked"] == 3 and di.stat["born_prof_checked"] == 3
+    di.on_create("m4", ["late"], 1000.0)                         # never checked in time: counted as missed
+    di.pi = None
+    t[0] += D.BORN_MAX_AGE_S + 1
+    di.work()
+    assert di.stat["born_prof_missed"] == 1 and not di.born

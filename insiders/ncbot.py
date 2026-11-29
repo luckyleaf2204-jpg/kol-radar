@@ -111,6 +111,14 @@ CONFIGS = {                                                    # exit plans; A, 
            "label": "2 ví phía dev: lệnh tạo do ví khác ví tạo coin bấm · vào 3 giây sau khi tạo · thoát như X"},
     "DSR": {"sl": 0.35, "arm": 1.5, "trail": 0.35, "hold": 3600, "entry": "dev",
             "label": "như DS, để coin chạy: cắt -35% · từ x1.5 trailing -35% · tối đa 60 phút"},
+    "DB": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "dev",
+           "label": "dev nhiều tiền: người tạo hoặc ví bấm tạo có ≥ 10 SOL lúc tạo coin · vào 3 giây sau khi kiểm xong · thoát như X"},
+    "DBR": {"sl": 0.35, "arm": 1.5, "trail": 0.35, "hold": 3600, "entry": "dev",
+            "label": "như DB, để coin chạy: cắt -35% · từ x1.5 trailing -35% · tối đa 60 phút"},
+    "DF": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "dev",
+           "label": "dev nhiều follower: hồ sơ pump.fun ≥ 1.000 follower (kiểm trong 90 giây đầu) · vào 3 giây sau khi biết · thoát như X"},
+    "DFR": {"sl": 0.35, "arm": 1.5, "trail": 0.35, "hold": 3600, "entry": "dev",
+            "label": "như DF, để coin chạy: cắt -35% · từ x1.5 trailing -35% · tối đa 60 phút"},
     "A": {"tp": 1.5, "sl": 0.30, "hold": 900, "label": "(cũ) chốt +50% · cắt -30% · 15 phút"},
     "C": {"arm": 1.3, "trail": 0.25, "sl": 0.35, "hold": 3600, "label": "(cũ) trailing từ +30% bám đỉnh -25% · 60 phút"},
     "D": {"tp": 3.0, "sl": 0.50, "hold": 3600, "label": "(cũ) chốt x3 · cắt -50% · 60 phút"},
@@ -118,7 +126,7 @@ CONFIGS = {                                                    # exit plans; A, 
 OPEN_PLANS = ("E", "B", "DD")
 # plans that still OPEN new paper positions (2026-11-28: the owner kept only X, plus the rare dev watch W); positions
 # already open run to their exit. NC_PLANS="E,B,..." brings others back.
-ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,X2,XB,XB30,W,XA,XPY,XAV,XRS,DH,DHR,DS,DSR").split(",") if x.strip())
+ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,X2,XB,XB30,W,XA,XPY,XAV,XRS,DH,DHR,DS,DSR,DB,DBR,DF,DFR").split(",") if x.strip())
 DD_MC_USD = float(os.environ.get("NC_DD_MC_USD") or 10_000)
 DD_SNIPER_WALLETS, DD_SNIPER_SHARE, DD_SNIPER_MIN = 2, 0.03, 0.001   # >= 2 wallets each holding >= 0.1 %, together >= 3 %
 DD_WAIT_S, DD_META_S = 1800, 25                                 # longest wait for the snipers; for the metadata / X check
@@ -871,7 +879,7 @@ def report(store, since: float = 0, engine=None) -> dict:
            "signals": len({r["mint"] for r in rows}), "since": since}
     for name, cfg in CONFIGS.items():
         rs = [r for r in rows if r["cfg"] == name]
-        if not rs and name not in OPEN_PLANS + ("F", "M", "W", "DH", "DHR", "DS", "DSR") + FUND_PLANS:
+        if not rs and name not in OPEN_PLANS + ("F", "M", "W", "DH", "DHR", "DS", "DSR", "DB", "DBR", "DF", "DFR") + FUND_PLANS:
             continue
         done = [r for r in rs if r["status"] == "closed" and r["ratio"] is not None]
         nets = [r["ratio"] - 1 for r in done]

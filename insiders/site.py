@@ -1142,6 +1142,8 @@ def serve(host: str = "127.0.0.1", port: int = 8780, watch: bool = True, svc: In
         from insiders.watch import Rpc
         eng = nc[0]
         eng.devinfo = DevInfo(eng.s, sol_usd=lambda: eng.sol_usd, pumpinfo=_pumpinfo(), rpc=Rpc(gap_s=0.5))
+        eng.devinfo.on_hit = eng.dev_hit                        # plans DB / DF (paper): a rich or followed dev wallet
+        health["devinfo"] = eng.devinfo.stat                    # coverage of the DB / DF checks (born, checked, missed)
         threading.Thread(target=eng.devinfo.run_forever, args=(threading.Event(),), daemon=True, name="devinfo").start()
     if started and (sdir / "insiders_track.db").exists():      # the WAL guard: dumps stacks / restarts before a full disk
         from insiders import dbwatch

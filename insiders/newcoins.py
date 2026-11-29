@@ -446,6 +446,9 @@ class Engine:
             self._signal(db, c, "RISK", t0, seen, [e["creator"]], {"why": "creator thuộc CREATOR_GROUP (nhóm phát hành có liên kết đã xác minh)"})
         if row["platform"] == "pump.fun":
             self.pending_alerts += self.dw.on_create(self, db, c, seen)   # dev watch: a watched wallet created it
+            di = getattr(self, "devinfo", None)                 # plans DB / DF: fresh SOL and followers, side thread
+            if di is not None:
+                di.on_create(c.mint, [c.creator, c.signer], t0)
             try:
                 self.dev_plans(db, c, seen)
             except Exception as ex:                             # a paper plan never stops the stream
@@ -472,6 +475,18 @@ class Engine:
             if r:
                 return {"wallet": w, "symbol": r[0], "ath_usd": round(r[1] * P.SUPPLY * px)}
         return None
+
+    def dev_hit(self, kind: str, mint: str, why: str, t_create: float) -> None:
+        """insiders.devinfo found a rich (DB) or followed (DF) dev wallet for a new coin: its two paper plans open (called
+        from the devinfo thread: under the store lock, like the engine's own step)."""
+        with self.s.lock:
+            c = self.coins.get(mint)
+            if c is None or c.migrated:
+                return
+            now = self.now()
+            for plan in (kind, kind + "R"):
+                self.bot.open_w(self.s.db, c, now, f"{why} · biết sau {now - t_create:.0f}s", plan)
+            self.s.db.commit()
 
     def dev_plans(self, db, c: "Coin", now: float) -> None:
         """Paper plans of the dev side at the coin's birth: DH / DHR (a dev wallet with a past high ATH), DS / DSR (the

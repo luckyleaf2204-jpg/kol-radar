@@ -23,6 +23,9 @@ PROFILE_TTL_S = 86400.0
 PROFILE_MISS_TTL_S = 3600.0
 PROFILE_GAP_S = 1.5
 SOL_TTL_S = 600.0
+BIG_SOL = 10.0                        # paper plan DB: a dev wallet holds at least this at the coin's birth (top ~4 %)
+FOLLOW_MIN = 1000                     # paper plan DF: a dev wallet's pump.fun profile has at least this many followers
+BORN_MAX_AGE_S = 90.0                 # a new coin's dev wallets are checked within this time, else given up (counted)
 MAX_CREATORS = 400
 RECENT = 30
 
@@ -42,10 +45,13 @@ class DevInfo:
         self.prof_set: set[str] = set()
         self.backoff = PROFILE_GAP_S
         self.stats_c: dict[str, tuple[float, dict]] = {}
+        self.born: list[dict] = []                            # new coins whose dev wallets are being checked (plans DB / DF)
+        self.on_hit = None                                    # callback(kind "DB" | "DF", mint, why, t_create)
         self.prof: dict[str, tuple[float, dict | None]] = {}
         self.sol: dict[str, tuple[float, float | None]] = {}
         self.lock = threading.Lock()
-        self.stat = {"profiles": 0, "profile_errors": 0, "profile_error": None, "sol_calls": 0, "sol_errors": 0, "queue": 0}
+        self.stat = {"profiles": 0, "profile_errors": 0, "profile_error": None, "sol_calls": 0, "sol_errors": 0, "queue": 0,
+                     "born": 0, "born_sol_checked": 0, "born_prof_checked": 0, "born_prof_missed": 0, "hits_db": 0, "hits_df": 0}
 
     # ------------------------------------------------------------------ coins and ATH (our data)
     def raw(self, creators) -> dict[str, list[dict]]:
@@ -143,9 +149,90 @@ class DevInfo:
             return False
         return {"username": d.get("username"), "followers": d.get("followers"), "x": d.get("x_username")}
 
-    def work(self) -> int:
-        """One round of the side thread: SOL of up to 100 queued wallets (one call), then ONE profile (the newest)."""
+    def on_create(self, mint: str, wallets, t_create: float) -> None:
+        """A new coin: its dev wallets (creator, and the signer when another) get a FRESH balance and their pump.fun
+        profile checked first; a hit calls on_hit (paper plans DB / DF)."""
+        ws = [w for w in dict.fromkeys(wallets) if w]
+        with self.lock:
+            self.born.append({"mint": mint, "ws": ws, "t": t_create, "asked": self.now(), "sol": None, "hits": set(),
+                              "prof_done": False})
+            self.stat["born"] += 1
+            if len(self.born) > 3000:
+                self.born = self.born[-3000:]
+
+    def _hit(self, b: dict, kind: str, why: str) -> None:
+        if kind in b["hits"] or self.on_hit is None:
+            return
+        b["hits"].add(kind)
+        self.stat["hits_" + kind.lower()] += 1
+        try:
+            self.on_hit(kind, b["mint"], why, b["t"])
+        except Exception as e:
+            self.stat["hit_error"] = f"{type(e).__name__}: {str(e)[:80]}"
+
+    @staticmethod
+    def _role(b: dict, w: str) -> str:
+        return "người tạo" if w == b["ws"][0] else "ví bấm tạo"
+
+    def _born_round(self) -> int:
+        """Fresh SOL of the new coins' dev wallets (one call for up to 100 wallets), then their followers if known."""
         n = 0
+        with self.lock:
+            todo = [b for b in self.born if b["sol"] is None][:50]
+        ws = list(dict.fromkeys(w for b in todo for w in b["ws"]))[:100]
+        if ws and self.rpc:
+            try:
+                res = self.rpc("getMultipleAccounts", [ws, {"encoding": "base64", "dataSlice": {"offset": 0, "length": 0}}]) or {}
+                self.stat["sol_calls"] += 1
+                for w, acc in zip(ws, res.get("value") or []):
+                    self.sol[w] = (self.now(), round(int((acc or {}).get("lamports") or 0) / 1e9, 4))
+                for b in todo:
+                    if all(w in ws for w in b["ws"]):
+                        b["sol"] = {w: self.sol[w][1] for w in b["ws"]}
+                        self.stat["born_sol_checked"] += 1
+                        big = [(w, v) for w, v in b["sol"].items() if v >= BIG_SOL]
+                        if big:
+                            w, v = max(big, key=lambda x: x[1])
+                            self._hit(b, "DB", f"{self._role(b, w)} có {v:,.1f} SOL lúc tạo coin")
+                n += len(ws)
+            except Exception:
+                self.stat["sol_errors"] += 1
+        with self.lock:
+            live = list(self.born)
+        for b in live:                                        # followers known (cache or just fetched)
+            if b["prof_done"]:
+                continue
+            known = [w for w in b["ws"] if w in self.prof]
+            for w in known:
+                u = self.prof[w][1]
+                if u and (u.get("followers") or 0) >= FOLLOW_MIN:
+                    self._hit(b, "DF", f"{self._role(b, w)} có {u['followers']:,} follower pump.fun ({u.get('username')})")
+            if len(known) == len(b["ws"]):
+                b["prof_done"] = True
+                self.stat["born_prof_checked"] += 1
+        return n
+
+    def _next_profile(self):
+        """The wallet whose profile is fetched next: a new coin's dev (newest first, still in its window), else the page's."""
+        now = self.now()
+        with self.lock:
+            for b in reversed(self.born):
+                if b["prof_done"] or now - b["asked"] > BORN_MAX_AGE_S - 1:
+                    continue
+                for w in b["ws"]:
+                    p = self.prof.get(w)
+                    if not p or now >= p[0]:
+                        return w
+            c = self.prof_todo.pop() if self.prof_todo else None
+            if c:
+                self.prof_set.discard(c)
+            self.stat["queue"] = len(self.prof_todo)
+            return c
+
+    def work(self) -> int:
+        """One round of the side thread: the new coins' dev wallets first (fresh SOL, followers), then the page's
+        wallets (SOL of up to 100 in one call), then ONE profile."""
+        n = self._born_round()
         with self.lock:
             part = list(self.sol_todo)[:100]
             self.sol_todo.difference_update(part)
@@ -158,11 +245,7 @@ class DevInfo:
             except Exception:
                 self.stat["sol_errors"] += 1
             n += len(part)
-        with self.lock:
-            c = self.prof_todo.pop() if self.prof_todo else None
-            if c:
-                self.prof_set.discard(c)
-            self.stat["queue"] = len(self.prof_todo)
+        c = self._next_profile() if self.pi is not None else None
         if c:
             try:
                 u = self._profile(c)
@@ -175,7 +258,11 @@ class DevInfo:
                 self.backoff = min(300.0, self.backoff * 2)
             self.sleep(self.backoff)
             n += 1
-        with self.lock:
+        with self.lock:                                         # coins given up: followers not known in time
+            now = self.now()
+            gone = [b for b in self.born if now - b["asked"] > BORN_MAX_AGE_S]
+            self.stat["born_prof_missed"] += sum(1 for b in gone if not b["prof_done"])
+            self.born = [b for b in self.born if now - b["asked"] <= BORN_MAX_AGE_S]
             for d in (self.prof, self.sol):
                 if len(d) > 50000:
                     for k in sorted(d, key=lambda k: d[k][0])[:10000]:

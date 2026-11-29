@@ -60,3 +60,14 @@ def test_ds_when_another_wallet_signs_and_dh_through_the_signer(tmp_path):
     got = plans(st, MINT)
     assert {"DS", "DSR", "DH", "DHR"} <= set(got)
     assert "ví bấm tạo" in got["DH"]["note"] and "khác người tạo" in got["DS"]["note"]
+
+
+def test_db_and_df_open_both_variants_when_devinfo_calls(tmp_path):
+    st, e = eng(tmp_path)
+    e.sol_usd = 100.0
+    e.put("c", 100, logs(create(MINT, DEV, DEV, T0)), T0 + 1)
+    e.step(drain(e))
+    e.dev_hit("DB", MINT, "người tạo có 25.0 SOL lúc tạo coin", T0)
+    e.dev_hit("DB", MINT, "again", T0)                          # one position per plan per coin
+    got = st.q("SELECT cfg, note FROM nc_paper WHERE mint=? AND cfg IN ('DB','DBR')", (MINT,))
+    assert sorted(r["cfg"] for r in got) == ["DB", "DBR"] and "25.0 SOL" in got[0]["note"] and "biết sau" in got[0]["note"]
