@@ -304,6 +304,11 @@ ENSURE_INDEXES = (
     "CREATE INDEX IF NOT EXISTS ncsg_signer ON nc_signer (signer)",
     "CREATE INDEX IF NOT EXISTS nco_taken ON nc_obs (taken_at)",
     "CREATE INDEX IF NOT EXISTS ncc_creator ON nc_coin (creator)",
+    # 2026-11-29: a copied trader's buys / sells on ANY venue (PumpSwap, Raydium, Jupiter...), read from its wallet's
+    # token balances (insiders.copytrade). A new side table.
+    "CREATE TABLE IF NOT EXISTS nc_copy_ev (wallet TEXT, mint TEXT, buy INTEGER, ui REAL, usd REAL, price_usd REAL, "
+    "mc_usd REAL, liq_usd REAL, symbol TEXT, name TEXT, t REAL)",
+    "CREATE INDEX IF NOT EXISTS ncce_wallet ON nc_copy_ev (wallet, t)",
 )
 
 

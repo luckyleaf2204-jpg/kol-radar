@@ -84,7 +84,7 @@ function bind() {
 }
 function pass(c) {
   if (now() - c.t_create > F.age) return false;
-  if (F.sig === "FOCUS") return (c.copy && now() - c.t_create < COPY_AGE) || (two(c) && now() - c.t_create < TWO_AGE) || (c.score && now() - c.t_create < 1800) ||
+  if (F.sig === "FOCUS") return (c.copy && c.copy.some((a) => now() - (a.last_t || 0) < COPY_AGE)) || (two(c) && now() - c.t_create < TWO_AGE) || (c.score && now() - c.t_create < 1800) ||
     (c.signals.includes("SMART_MONEY") && !c.signals.includes("RISK") && now() - c.t_create < FOCUS_AGE);
   if (F.sig === "RISK" ? !c.signals.includes("RISK") : F.sig && !c.signals.includes(F.sig)) return false;
   if (Number(F.minsol) && (c.buy_sol || 0) < Number(F.minsol)) return false;
@@ -100,7 +100,7 @@ function pass(c) {
 function copyLine(c) {
   return (c.copy || []).map((a) => {
     const name = esc((a.label || "").toUpperCase());
-    const buy = a.buys ? `<b>${name} MUA ${fmt(a.buy_sol, 2)} SOL</b>${a.buys > 1 ? ` (${a.buys} lệnh)` : ""} sau ${fmt(a.first_t - c.t_create, 0)}s${a.first_mc_sol ? ` lúc MC <b>${usd(a.first_mc_sol)}</b>` : ""}` : `<b>${name}</b>`;
+    const buy = a.buys ? `<b>${name} MUA ${fmt(a.buy_sol, 2)} SOL</b>${a.buys > 1 ? ` (${a.buys} lệnh)` : ""}${a.dex ? " trên sàn (PumpSwap/DEX)" : ` sau ${fmt(a.first_t - c.t_create, 0)}s`}${a.first_mc_sol ? ` lúc MC <b>${usd(a.first_mc_sol)}</b>` : ""}` : `<b>${name}</b>`;
     const sell = a.sells ? ` · <span class="bad">ĐÃ BÁN ${fmt(a.sell_sol, 2)} SOL (${a.sells} lệnh)</span>` : "";
     const left = a.left === null || a.left === undefined ? "" : a.left <= 0.02 ? ` · <span class="bad">đã bán hết</span>` : ` · còn giữ ${fmt(a.left * 100, 0)}%`;
     const pnl = a.buys && a.sells ? ` · thu về ${fmt(a.sell_sol / a.buy_sol * 100, 0)}% vốn` : "";

@@ -493,6 +493,19 @@ class Engine:
                 self.bot.open_w(self.s.db, c, now, f"{why} · biết sau {now - t_create:.0f}s", plan)
             self.s.db.commit()
 
+    def copy_hit(self, wallet: str, label: str, mint: str, info: dict, ui: float, usd: float | None, t: float) -> None:
+        """insiders.copytrade saw a copied wallet buy from its token list (any venue): on the curve the curve copy opens
+        (the stream may have missed the trade), off it CP opens at the Jupiter price. Under the store lock."""
+        with self.s.lock:
+            c = self.coins.get(mint)
+            now = self.now()
+            if c is not None and not c.migrated and c.vs:
+                sol = (usd or 0) / self.sol_usd if self.sol_usd else 0.0
+                self.bot.open_copy(self.s.db, c, wallet, label, sol, now, now, *c.vs)
+            else:
+                self.bot.open_copy_ext(self.s.db, mint, wallet, label, info, usd, now)
+            self.s.db.commit()
+
     def dev_plans(self, db, c: "Coin", now: float) -> None:
         """Paper plans of the dev side at the coin's birth: DH / DHR (a dev wallet with a past high ATH), DS / DSR (the
         create signed by another wallet than the creator)."""

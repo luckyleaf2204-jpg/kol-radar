@@ -614,6 +614,35 @@ class PaperBot:
                 tok = tokens_for(size, vsol, vtok)
                 self._set(db, p, status="open", entry_t=t, tokens=tok, entry_price=P.price_sol(vsol, vtok), peak=1.0, last_t=t)
 
+    def open_copy_ext(self, db, mint: str, wallet: str, label: str, info: dict, usd: float | None, now: float) -> None:
+        """CP off the curve (insiders.copytrade scan): the wallet bought on a DEX; a $ buy at the Jupiter price when it is
+        seen, then followed by that price (mode ext) and sold as the wallet sells. Once per coin and copied wallet."""
+        from insiders.copytrade import COPY_MAX_MC_USD
+        px, sol = info.get("usdPrice"), self.sol_usd()
+        mc = info.get("mcap") or info.get("fdv")
+        if "CP" not in ACTIVE or not px or not sol:
+            return
+        if mc and mc > COPY_MAX_MC_USD:
+            self.stat["copy_skipped_mc"] = self.stat.get("copy_skipped_mc", 0) + 1
+            return
+        if any(p["cfg"] == "CP" and p.get("copy_wallet") == wallet for p in self.pos.get(mint) or []):
+            return
+        if db.execute("SELECT 1 FROM nc_paper WHERE mint=? AND cfg='CP' AND note LIKE ?", (mint, f"%{wallet}")).fetchall():
+            return
+        size = round(PAPER_USD / sol, 6)
+        tok = PAPER_USD * (1 - FEE) / px * 10 ** P.TOKEN_DEC      # UI amount on the 6-decimal scale _ext_m reads
+        why = (f"chép {label} trên sàn (PumpSwap/DEX): ví gốc mua ${usd or 0:,.0f} lúc MC ${(mc or 0) / 1000:,.1f}K · "
+               f"vào theo giá Jupiter · ví {wallet}")
+        cur = db.execute("INSERT INTO nc_paper (mint, symbol, cfg, signal_t, due_t, score, minute, size_sol, status, sold, got_sol, "
+                         "stage, mode, note, entry_t, tokens, entry_price, peak, last_t) "
+                         "VALUES (?,?,?,?,NULL,0,NULL,?,'open',0,0,0,'ext',?,?,?,?,1.0,?)",
+                         (mint, info.get("symbol"), "CP", now, size, why, now, tok, px, now))
+        p = {"id": cur.lastrowid, "mint": mint, "symbol": info.get("symbol"), "cfg": "CP", "due_t": None, "status": "open",
+             "signal_t": now, "size_sol": size, "peak": 1.0, "sold": 0.0, "got_sol": 0.0, "stage": 0, "mode": "ext",
+             "copy_wallet": wallet, "copy_t": now, "note": why, "entry_t": now, "tokens": tok, "entry_price": px, "last_t": now}
+        self.pos.setdefault(mint, []).append(p)
+        self.px[mint] = (px, time.time())
+
     def open_xs(self, db, c, plans, now: float, note: str, buys: list) -> None:
         """Plans X / S (and XS / XSF on the same signal): the rules passed; ONE funding check of the top buyers runs
         before the entry (status 'wait'), shared by the positions of this signal."""
