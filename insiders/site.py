@@ -1165,7 +1165,8 @@ def serve(host: str = "127.0.0.1", port: int = 8780, watch: bool = True, svc: In
         from insiders.copytrade import CopyWatch
         from insiders.watch import Rpc
         eng = nc[0]
-        eng.copywatch = CopyWatch(eng.bot, Rpc(gap_s=0.5), store=eng.s, wallets_map=eng.copy_wallets)
+        eng.copywatch = CopyWatch(eng.bot, Rpc(gap_s=0.5), store=eng.s, wallets_map=eng.copy_wallets,
+                                  base_path=str(state_dir()[0] / "copy_base.json"))
         eng.copywatch.on_buy = eng.copy_hit                     # a buy on any venue (token-list scan) -> paper CP
         health["copy"] = eng.copywatch.stat
         threading.Thread(target=eng.copywatch.run_forever, args=(threading.Event(),), daemon=True, name="copywatch").start()

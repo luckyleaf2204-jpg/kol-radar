@@ -27,7 +27,9 @@ FIRST_POLL_S = 5.0                    # the chain view of a public RPC can lag t
 OUT_LEFT = 0.02                       # the wallet keeps <= 2 % of its peak: it is out
 SCAN_S = 10.0                         # the wallet's whole token list (every venue)
 COPY_MIN_USD = 50.0                   # an off-curve buy smaller than this is noise / spam
-COPY_MIN_LIQ_USD = 3_000.0            # a token without a real pool is spam pushed into the wallet
+COPY_MIN_LIQ_USD = 1_000.0            # a token without a real pool is spam pushed into the wallet (3K missed a real
+                                      # cupsey buy: INSIDOOR, $2K pool, 2026-11-29)
+BASE_MAX_AGE_S = 3600.0               # a saved token list younger than this is the baseline after a restart
 TOKEN_PROGRAMS = ("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb")
 SKIP_MINTS = {"So11111111111111111111111111111111111111112", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
               "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"}   # WSOL / USDC / USDT: the money side of a swap
@@ -89,8 +91,9 @@ class CopyWatch:
     LIST_S = 7200.0                     # the coins a copied wallet bought in the last 2 h are read too (for the page)
     LIST_POLL_S = 30.0
 
-    def __init__(self, bot, rpc, now=time.time, store=None, wallets_map=None):
+    def __init__(self, bot, rpc, now=time.time, store=None, wallets_map=None, base_path=None):
         self.bot, self.rpc, self.now, self.store, self.wallets_map = bot, rpc, now, store, wallets_map or {}
+        self.base_path = base_path                              # the last token lists on disk: buys during a restart are kept
         self.held: dict[tuple[str, str], dict] = {}            # (wallet, mint) -> {"peak", "left", "t"} for the page
         self.stat = {"polls": 0, "errors": 0, "error": None, "watching": 0,
                      "scans": 0, "dex_buys": 0, "dex_sells": 0, "spam_skipped": 0, "scan_error": None}
@@ -100,6 +103,8 @@ class CopyWatch:
         self._scan_t = 0.0
         self.spam: set[str] = set()                             # tokens pushed into the wallet: no price / no pool
         self.bought: set[tuple[str, str]] = set()               # (wallet, mint) seen buying: its sells are kept too
+        self._saved_t = 0.0
+        self._load_base()
         if store is not None:
             try:
                 for r in store.q("SELECT DISTINCT wallet, mint FROM nc_copy_ev WHERE buy=1 AND t>=?", (time.time() - 3 * 86400,)):
@@ -154,6 +159,30 @@ class CopyWatch:
                 del self.held[k]
         return n
 
+    def _load_base(self) -> None:
+        if not self.base_path:
+            return
+        try:
+            import json
+            d = json.load(open(self.base_path, encoding="utf-8"))
+            if time.time() - float(d.get("t") or 0) < BASE_MAX_AGE_S:
+                self.base = {w: {m: float(v) for m, v in b.items()} for w, b in (d.get("base") or {}).items() if w in self.wallets_map}
+                self.stat["base_loaded"] = len(self.base)
+        except Exception:
+            pass
+
+    def _save_base(self, now: float, force: bool = False) -> None:
+        if not self.base_path or (now - self._saved_t < 30 and not force):
+            return
+        self._saved_t = now
+        try:
+            import json
+            tmp = f"{self.base_path}.tmp"
+            json.dump({"t": time.time(), "base": self.base}, open(tmp, "w", encoding="utf-8"))
+            os.replace(tmp, self.base_path)
+        except Exception as e:
+            self.stat["scan_error"] = f"save: {type(e).__name__}: {str(e)[:60]}"
+
     def scan_once(self) -> int:
         """Every venue: the wallets' token lists against the last read. Returns the number of buys / sells kept."""
         n = 0
@@ -166,10 +195,11 @@ class CopyWatch:
             self.stat["scans"] += 1
             now = self.now()
             old = self.base.get(w)
-            self.base[w] = bal
+            self.base[w] = dict(bal)
             if old is not None:                                  # the first read is the baseline
                 n += self._changes(w, label, old, bal, now)
             self._follow(w, bal, now)
+        self._save_base(self.now(), force=n > 0)               # a kept buy / sell is saved at once (no repeat on restart)
         return n
 
     def _changes(self, w: str, label: str, old: dict, bal: dict, now: float) -> int:
@@ -192,10 +222,16 @@ class CopyWatch:
             px = i.get("usdPrice")
             usd = abs(d) * px if px else None
             buy = d > 0
-            if buy and (not usd or usd < COPY_MIN_USD or (i.get("liquidity") or 0) < COPY_MIN_LIQ_USD):
+            if buy and (not px or (i.get("liquidity") or 0) < COPY_MIN_LIQ_USD):
                 self.stat["spam_skipped"] += 1
-                if not px or (i.get("liquidity") or 0) < COPY_MIN_LIQ_USD:
-                    self.spam.add(m)                         # no price / no pool: not asked again
+                if not px:
+                    self.spam.add(m)                         # no price: pushed into the wallet, not asked again
+                continue
+            if buy and (not usd or usd < COPY_MIN_USD):          # a small buy: kept unread, so split buys add up
+                if m in old:
+                    self.base[w][m] = old[m]
+                else:
+                    self.base[w].pop(m, None)
                 continue
             if not buy and (w, m) not in self.bought and not (usd and usd >= COPY_MIN_USD):
                 continue

@@ -201,3 +201,42 @@ def test_a_curve_buy_the_stream_missed_is_copied_on_the_curve(tmp_path):
     cw.scan_once()
     r = rows(st)
     assert r["CP"]["status"] == "pending" and r["CP0"]["status"] == "open"   # the curve path, not the price feed
+
+
+def test_a_buy_with_a_small_pool_is_kept(tmp_path):
+    st, e = setup(tmp_path)
+    held = {}
+    cw, t = scanner(st, e, held, {DEXM: dict(INFO[DEXM], liquidity=2_050)})   # INSIDOOR, 2026-11-29: a $2K pool
+    cw.scan_once()
+    held[DEXM] = 10_000_000.0                                    # $300
+    t[0] += CT.SCAN_S
+    assert cw.scan_once() == 1 and cw.stat["spam_skipped"] == 0
+
+
+def test_split_small_buys_add_up(tmp_path):
+    st, e = setup(tmp_path)
+    held = {}
+    cw, t = scanner(st, e, held, INFO)
+    cw.scan_once()
+    held[DEXM] = 1_000_000.0                                     # $30: under COPY_MIN_USD
+    t[0] += CT.SCAN_S
+    assert cw.scan_once() == 0
+    held[DEXM] = 2_000_000.0                                     # another $30: $60 since the last kept read
+    t[0] += CT.SCAN_S
+    assert cw.scan_once() == 1
+    ev = st.q("SELECT * FROM nc_copy_ev")
+    assert len(ev) == 1 and abs(ev[0]["usd"] - 60) < 1e-6
+
+
+def test_a_buy_during_a_restart_is_seen_from_the_saved_token_list(tmp_path):
+    st, e = setup(tmp_path)
+    held = {}
+    path = str(tmp_path / "copy_base.json")
+    cw, t = scanner(st, e, held, INFO)
+    cw.base_path = path
+    cw.scan_once()                                               # baseline, saved
+    held[DEXM] = 26_000_000.0                                    # bought while the server restarts
+    cw2 = CT.CopyWatch(e.bot, cw.rpc, now=lambda: t[0] + CT.SCAN_S, store=st, wallets_map={GURU: "guru"}, base_path=path)
+    cw2.info = cw.info
+    assert cw2.stat["base_loaded"] == 1
+    assert cw2.scan_once() == 1
