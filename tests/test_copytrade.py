@@ -68,3 +68,19 @@ def test_restart_knows_the_copied_wallet(tmp_path):
     bot = NB.PaperBot(st, lambda: T0 + 20)
     got = [p for ps in bot.pos.values() for p in ps if p["cfg"] in ("CP", "CP0")]
     assert len(got) == 2 and all(p["copy_wallet"] == GURU for p in got)
+
+
+def test_the_list_shows_what_the_copied_trader_did(tmp_path):
+    st, e = setup(tmp_path)
+    e.put("dust", 101, logs(trade(GURU, 0.01, 10, ts=T0 + 5, vsol=30_010_000_000)), T0 + 6)
+    e.put("buy", 102, logs(trade(GURU, 2.0, 1000, ts=T0 + 10, vsol=32_000_000_000, vtok=1_006_000_000_000_000)), T0 + 11)
+    e.put("sell", 103, logs(trade(GURU, 1.5, 600, buy=False, ts=T0 + 40, vsol=31_000_000_000, vtok=1_038_000_000_000_000)), T0 + 41)
+    e.step(drain(e))
+    for p in e.bot.pos[MINT]:
+        p["his_left"] = 0.4
+    coins = [{"mint": MINT, "t_create": T0}, {"mint": "other", "t_create": T0}]
+    CT.for_list(st, coins, {GURU: "guru"}, e.bot)
+    a = coins[0]["copy"][0]
+    assert a["label"] == "guru" and a["buys"] == 1 and a["buy_sol"] == 2.0 and a["sells"] == 1 and a["sell_sol"] == 1.5
+    assert a["first_t"] == T0 + 10 and abs(a["first_mc_sol"] - 32_000_000_000 / 1_006_000_000_000_000 * 1e6) < 1e-6
+    assert a["left"] == 0.4 and "copy" not in coins[1]

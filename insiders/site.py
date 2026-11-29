@@ -466,6 +466,12 @@ def nc_get(nc, store, path: str, raw: str) -> tuple[int, object]:
         except ValueError:
             return 400, {"error": "number"}
         rows = N.coins(st, age, limit, eng.book if eng else None)
+        if eng is not None and getattr(eng, "copy_wallets", None):
+            try:                                                # c["copy"]: the copied traders' buys / sells (paper copy)
+                from insiders.copytrade import for_list as copy_list
+                copy_list(st, rows, eng.copy_wallets, eng.bot)
+            except Exception as e:
+                print(f"[nc] copy list: {type(e).__name__}: {e}", flush=True)
         di = getattr(eng, "devinfo", None) if eng else None
         if di is not None:
             try:

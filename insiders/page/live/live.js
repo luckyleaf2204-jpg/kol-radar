@@ -11,6 +11,7 @@ const LS = {
 const PRIORITY = ["DEV_WATCH", "HIGH_ALERT", "SMART_MONEY", "MULTI_WALLET", "EARLY_BUY", "NEW"];
 const TXT = { HIGH_ALERT: "HIGH ALERT", SMART_MONEY: "SMART", MULTI_WALLET: "MULTI", EARLY_BUY: "EARLY BUY", NEW: "NEW", RISK: "RỦI RO", DEV_WATCH: "DEV CŨ" };
 const CHIPS = [["FOCUS", "⭐ Đáng chú ý"], ["", "Tất cả"], ["EARLY_BUY", "Early Buy"], ["SMART_MONEY", "Smart Money"], ["HIGH_ALERT", "High Alert"], ["RISK", "Rủi ro"]];
+const COPY_AGE = 7200;                                       // a coin a copied trader (cupsey) traded stays in "Đáng chú ý" 2 h
 const FOCUS_AGE = 900;                                     // "Đáng chú ý": Smart Money bought, no risk warning, younger than 15 min
 const TWO_AGE = 7200;                                      // >= 2 watched wallets in one coin: kept in "Đáng chú ý" for its whole window
 const two = (c) => (c.smart || 0) >= 2;
@@ -83,7 +84,7 @@ function bind() {
 }
 function pass(c) {
   if (now() - c.t_create > F.age) return false;
-  if (F.sig === "FOCUS") return (two(c) && now() - c.t_create < TWO_AGE) || (c.score && now() - c.t_create < 1800) ||
+  if (F.sig === "FOCUS") return (c.copy && now() - c.t_create < COPY_AGE) || (two(c) && now() - c.t_create < TWO_AGE) || (c.score && now() - c.t_create < 1800) ||
     (c.signals.includes("SMART_MONEY") && !c.signals.includes("RISK") && now() - c.t_create < FOCUS_AGE);
   if (F.sig === "RISK" ? !c.signals.includes("RISK") : F.sig && !c.signals.includes(F.sig)) return false;
   if (Number(F.minsol) && (c.buy_sol || 0) < Number(F.minsol)) return false;
@@ -95,6 +96,17 @@ function pass(c) {
 }
 
 // ---------------------------------------------------------------- feed
+// a copied trader (insiders.copytrade): what it bought, at what MC, what it sold, what it still holds
+function copyLine(c) {
+  return (c.copy || []).map((a) => {
+    const name = esc((a.label || "").toUpperCase());
+    const buy = a.buys ? `<b>${name} MUA ${fmt(a.buy_sol, 2)} SOL</b>${a.buys > 1 ? ` (${a.buys} lệnh)` : ""} sau ${fmt(a.first_t - c.t_create, 0)}s${a.first_mc_sol ? ` lúc MC <b>${usd(a.first_mc_sol)}</b>` : ""}` : `<b>${name}</b>`;
+    const sell = a.sells ? ` · <span class="bad">ĐÃ BÁN ${fmt(a.sell_sol, 2)} SOL (${a.sells} lệnh)</span>` : "";
+    const left = a.left === null || a.left === undefined ? "" : a.left <= 0.02 ? ` · <span class="bad">đã bán hết</span>` : ` · còn giữ ${fmt(a.left * 100, 0)}%`;
+    const pnl = a.buys && a.sells ? ` · thu về ${fmt(a.sell_sol / a.buy_sol * 100, 0)}% vốn` : "";
+    return `<div class="cpl">🔔 ${buy}${sell}${left}${pnl} · ${age(now() - a.last_t)} trước</div>`;
+  }).join("");
+}
 function firstBuy(c) {
   if (!c.first_buy_t) return "chưa có lệnh mua";
   const d = c.first_buy_t - c.t_create;
@@ -200,7 +212,7 @@ function row(c) {
   return `<div class="${cls}" data-m="${c.mint}">
     <div class="cn"><div class="sym">${esc(c.symbol || "?")}${two(c) ? ` <span class="twob">${c.smart} VÍ THEO DÕI</span>` : ""}</div>
       <div class="nm">${esc(c.name)} · <span class="age" data-t="${c.t_create}">${age(now() - c.t_create)}</span></div>
-      <div class="fb">${firstBuy(c)}</div>${devLine(c)}${c.score ? `<div class="sline"><span class="scb">ĐIỂM ${c.score.score}</span> phút ${fmt(c.score.minute, 0)} · ${c.score.why.map(esc).join(" · ")}</div>` : ""}${c.watch ? `<div class="wline">${watchLine(c)}</div>` : ""}${F.sig === "FOCUS" && c.smart_ev ? `<div class="why">${reason(c)}</div>` : ""}
+      ${copyLine(c)}<div class="fb">${firstBuy(c)}</div>${devLine(c)}${c.score ? `<div class="sline"><span class="scb">ĐIỂM ${c.score.score}</span> phút ${fmt(c.score.minute, 0)} · ${c.score.why.map(esc).join(" · ")}</div>` : ""}${c.watch ? `<div class="wline">${watchLine(c)}</div>` : ""}${F.sig === "FOCUS" && c.smart_ev ? `<div class="why">${reason(c)}</div>` : ""}
       ${F.sig === "FOCUS" ? (S.det[c.mint] && S.det[c.mint].d ? socials(S.det[c.mint].d, true) : `<div class="soc"><span class="no">đang tải X / dev…</span></div>`) : ""}</div>
     <div class="sgc"><span class="pr ${p}">${TXT[p]}</span></div>
     <div class="num" data-l="MC">${mc}</div><div class="num ${c.liq_sol ? "" : "z"}" data-l="Liq">${usd(c.liq_sol)}</div><div class="num ${vol ? "" : "z"}" data-l="Vol">${usd(vol)}</div>
@@ -209,7 +221,7 @@ function row(c) {
 }
 function render() {
   const rows = S.coins.filter(pass);
-  if (F.sig === "FOCUS") rows.sort((a, b) => (two(b) - two(a)) || (((b.score || {}).score || 0) - ((a.score || {}).score || 0)));   // >= 2 groups, then score
+  if (F.sig === "FOCUS") rows.sort((a, b) => (!!b.copy - !!a.copy) || (two(b) - two(a)) || (((b.score || {}).score || 0) - ((a.score || {}).score || 0)));   // copied trader, >= 2 groups, then score   // >= 2 groups, then score
   $("#rows").innerHTML = (F.sig === "FOCUS" ? `<div class="focusnote" style="padding:12px 20px 0"><span class="twob">XANH</span> = từ 2 ví theo dõi trở lên cùng mua (giữ trong mục này 120 phút, kể cả khi có cảnh báo rủi ro). Còn lại: có 1 ví Smart Money mua, không có cảnh báo rủi ro, dưới 15 phút tuổi. Đây là danh sách để theo dõi, không phải lệnh mua.</div>` : "") +
     rows.slice(0, 250).map(row).join("");
   if (F.sig === "FOCUS") {                                  // a handful of coins: fetch their project / dev facts, then redraw
@@ -235,6 +247,20 @@ function header(st) {
 }
 function alerts(coins) {
   for (const c of coins) {
+    for (const a of c.copy || []) {                         // a copied trader bought / sold: a toast (and the sound)
+      const key = `${c.mint}:cp:${a.wallet}:${a.buys}:${a.sells}`;
+      if (!S.alerted.has(key)) {
+        S.alerted.add(key);
+        const k2 = `${c.mint}:${a.wallet}`, prev = (S.cpPrev = S.cpPrev || {})[k2] || { buys: 0, sells: 0 };
+        S.cpPrev[k2] = { buys: a.buys, sells: a.sells };
+        if (!S.first) {
+          const what = a.sells > prev.sells ? `BÁN (tổng ${fmt(a.sell_sol, 2)} SOL)` : `MUA ${fmt(a.buy_sol, 2)} SOL${a.first_mc_sol ? ` lúc MC ${usd(a.first_mc_sol)}` : ""}`;
+          toast(`🔔 <b>${esc((a.label || "").toUpperCase())}</b> ${what} · <b>${esc(c.symbol)}</b> · ${age(now() - c.t_create)} <a href="#" data-open="${c.mint}">xem</a>`);
+          $("#toast a[data-open]").onclick = (e) => { e.preventDefault(); openCoin(c.mint); };
+          if (F.snd) beep();
+        }
+      }
+    }
     for (const k of ["HIGH_ALERT", "SMART_MONEY"]) {
       const key = c.mint + k;
       if (c.signals.includes(k) && !S.alerted.has(key)) {

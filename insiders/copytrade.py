@@ -102,3 +102,43 @@ def wallet_of(note_text: str | None) -> str | None:
     import re
     m = re.search(r"· ví ([1-9A-HJ-NP-Za-km-z]{32,44})$", note_text or "")
     return m.group(1) if m else None
+
+
+def for_list(store, coins: list[dict], wallets_map: dict[str, str], bot=None, since: float | None = None) -> None:
+    """Adds c["copy"] to the coins a copied wallet traded (owner: show it in "Đáng chú ý"): its real buys (>= COPY_MIN_SOL)
+    and sells on the curve, the MC at its first buy, and the share of its peak balance it still holds (read by CopyWatch
+    for the coins a paper position follows). One indexed query per copied wallet (nc_trade (wallet, t))."""
+    if not wallets_map or not coins:
+        return
+    q = getattr(store, "qr", None) or store.q
+    t0 = since if since is not None else min(c.get("t_create") or 0 for c in coins)
+    by = {c["mint"]: c for c in coins}
+    left = {}
+    for ps in list((bot.pos if bot is not None else {}).values()):
+        for p in list(ps):
+            if p.get("copy_wallet") and p.get("his_left") is not None:
+                left[(p["copy_wallet"], p["mint"])] = p["his_left"]
+    for w, label in wallets_map.items():
+        acc: dict[str, dict] = {}
+        for r in q("SELECT mint, buy, sol, price, t FROM nc_trade WHERE wallet=? AND t>=? ORDER BY t", (w, t0)):
+            if r["mint"] not in by:
+                continue
+            a = acc.setdefault(r["mint"], {"label": label, "wallet": w, "buys": 0, "buy_sol": 0.0, "sells": 0, "sell_sol": 0.0,
+                                           "first_t": None, "first_mc_sol": None, "last_t": None})
+            if r["buy"]:
+                if (r["sol"] or 0) < COPY_MIN_SOL:
+                    continue                                     # dust / token moves
+                a["buys"] += 1
+                a["buy_sol"] += r["sol"]
+                if a["first_t"] is None:
+                    a["first_t"], a["first_mc_sol"] = r["t"], (r["price"] * 1e9 if r["price"] else None)
+            else:
+                a["sells"] += 1
+                a["sell_sol"] += r["sol"] or 0
+            a["last_t"] = r["t"]
+        for m, a in acc.items():
+            if not a["buys"] and not a["sells"]:
+                continue
+            a["left"] = left.get((w, m))
+            a["buy_sol"], a["sell_sol"] = round(a["buy_sol"], 4), round(a["sell_sol"], 4)
+            by[m].setdefault("copy", []).append(a)
