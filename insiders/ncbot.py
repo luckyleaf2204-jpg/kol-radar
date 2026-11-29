@@ -119,6 +119,11 @@ CONFIGS = {                                                    # exit plans; A, 
            "label": "dev nhiều follower: hồ sơ pump.fun ≥ 1.000 follower (kiểm trong 90 giây đầu) · vào 3 giây sau khi biết · thoát như X"},
     "DFR": {"sl": 0.35, "arm": 1.5, "trail": 0.35, "hold": 3600, "entry": "dev",
             "label": "như DF, để coin chạy: cắt -35% · từ x1.5 trailing -35% · tối đa 60 phút"},
+    # 2026-11-29 owner: copy a trader's wallet (insiders.copytrade). Sells follow the wallet's own selling.
+    "CP": {"scale": True, "copy": True, "entry": "copy",
+           "label": "chép ví trader (cupsey): mua $10 sau khi stream thấy ví mua 3 giây · bán theo đúng tỉ lệ ví gốc bán"},
+    "CP0": {"scale": True, "copy": True, "entry": "copy",
+            "label": "mốc so sánh: chép ví trader KHÔNG trễ (giá ngay sau lệnh của ví gốc) · bán theo ví gốc"},
     "A": {"tp": 1.5, "sl": 0.30, "hold": 900, "label": "(cũ) chốt +50% · cắt -30% · 15 phút"},
     "C": {"arm": 1.3, "trail": 0.25, "sl": 0.35, "hold": 3600, "label": "(cũ) trailing từ +30% bám đỉnh -25% · 60 phút"},
     "D": {"tp": 3.0, "sl": 0.50, "hold": 3600, "label": "(cũ) chốt x3 · cắt -50% · 60 phút"},
@@ -126,7 +131,7 @@ CONFIGS = {                                                    # exit plans; A, 
 OPEN_PLANS = ("E", "B", "DD")
 # plans that still OPEN new paper positions (2026-11-28: the owner kept only X, plus the rare dev watch W); positions
 # already open run to their exit. NC_PLANS="E,B,..." brings others back.
-ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,X2,XB,XB30,W,XA,XPY,XAV,XRS,DH,DHR,DS,DSR,DB,DBR,DF,DFR").split(",") if x.strip())
+ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,X2,XB,XB30,W,XA,XPY,XAV,XRS,DH,DHR,DS,DSR,DB,DBR,DF,DFR,CP,CP0").split(",") if x.strip())
 DD_MC_USD = float(os.environ.get("NC_DD_MC_USD") or 10_000)
 DD_SNIPER_WALLETS, DD_SNIPER_SHARE, DD_SNIPER_MIN = 2, 0.03, 0.001   # >= 2 wallets each holding >= 0.1 %, together >= 3 %
 DD_WAIT_S, DD_META_S = 1800, 25                                 # longest wait for the snipers; for the metadata / X check
@@ -135,6 +140,8 @@ F_AGE_S, F_ALIVE_S = 45, 60                                     # F: age of the 
 F_MC_LO, F_MC_HI = 6_000.0, 10_000.0
 F_LATENCY_S = float(os.environ.get("NC_F_LATENCY_S") or 3)
 XS_PLANS = ("X", "X2", "XB", "XB30", "S")                                           # the rules judged per coin (insiders.flow)
+from insiders.copytrade import OUT_LEFT  # noqa: E402
+
 FUND_PLANS = ("X", "X2", "XB", "XB30", "S", "XS", "XSF", "XA", "XPY", "XAV", "XRS")                             # positions that wait for the funding check
 M_MC_LO, M_MC_HI, M_PEAK_MAX, M_MAX_AGE_S, M_ASK_MC = 5_000.0, 7_000.0, 10_000.0, 3600, 4_000.0
 XS_FUND_WAIT_S = 20                                             # longest wait for the funding check of the top buyers
@@ -518,6 +525,9 @@ class PaperBot:
                 legs = store.q("SELECT n, price, cap_sol FROM nc_leg WHERE pos_id=? ORDER BY n", (p["id"],))
                 p.update(legs=len(legs), cap_sol=(legs[0]["cap_sol"] if legs else p["size_sol"] / XA.PLANS[p["cfg"]]["legs"][0]),
                          **({"p1": legs[0]["price"], "hi_tick": legs[0]["price"]} if legs else {}))
+            if CONFIGS.get(p["cfg"], {}).get("copy"):            # copy trading: the wallet it follows
+                from insiders.copytrade import wallet_of
+                p["copy_wallet"], p["copy_t"] = wallet_of(p.get("note")), p.get("signal_t")
             self.pos.setdefault(p["mint"], []).append(p)
 
     # -- opening
@@ -573,6 +583,32 @@ class PaperBot:
         self.pos.setdefault(c.mint, []).append({"id": cur.lastrowid, "mint": c.mint, "symbol": c.row.get("symbol"), "cfg": plan,
                                                 "due_t": due, "status": "pending", "signal_t": now, "size_sol": size, "peak": 1.0,
                                                 "sold": 0.0, "got_sol": 0.0, "stage": 0, "mode": "curve"})
+
+    def open_copy(self, db, c, wallet: str, label: str, sol: float, t: float, now: float, vsol, vtok) -> None:
+        """Copy trading (insiders.copytrade): CP fills F_LATENCY_S after the stream saw the wallet's buy; CP0 at once,
+        on the curve right after it (the no-delay benchmark). Once per coin and copied wallet."""
+        from insiders.copytrade import note as cnote
+        px = self.sol_usd()
+        size = round(PAPER_USD / px, 6) if px else SIZE_SOL
+        why = cnote(label, wallet, sol, t - c.t0)
+        for plan in ("CP", "CP0"):
+            if plan not in ACTIVE or c.migrated or any(p["cfg"] == plan and p.get("copy_wallet") == wallet
+                                                       for p in self.pos.get(c.mint) or []):
+                continue
+            if any(r for r in db.execute("SELECT 1 FROM nc_paper WHERE mint=? AND cfg=? AND note LIKE ?",
+                                         (c.mint, plan, f"%{wallet}")).fetchall()):
+                continue                                         # already copied this coin (and closed)
+            due = now + F_LATENCY_S if plan == "CP" else None
+            cur = db.execute("INSERT INTO nc_paper (mint, symbol, cfg, signal_t, due_t, score, minute, size_sol, status, sold, got_sol, "
+                             "stage, mode, note) VALUES (?,?,?,?,?,0,?,?,'pending',0,0,0,'curve',?)",
+                             (c.mint, c.row.get("symbol"), plan, now, due, round((now - c.t0) / 60, 2), size, why))
+            p = {"id": cur.lastrowid, "mint": c.mint, "symbol": c.row.get("symbol"), "cfg": plan, "due_t": due, "status": "pending",
+                 "signal_t": now, "size_sol": size, "peak": 1.0, "sold": 0.0, "got_sol": 0.0, "stage": 0, "mode": "curve",
+                 "copy_wallet": wallet, "copy_t": now, "note": why}
+            self.pos.setdefault(c.mint, []).append(p)
+            if plan == "CP0" and vsol and vtok:                  # no delay: the curve right after the wallet's buy
+                tok = tokens_for(size, vsol, vtok)
+                self._set(db, p, status="open", entry_t=t, tokens=tok, entry_price=P.price_sol(vsol, vtok), peak=1.0, last_t=t)
 
     def open_xs(self, db, c, plans, now: float, note: str, buys: list) -> None:
         """Plans X / S (and XS / XSF on the same signal): the rules passed; ONE funding check of the top buyers runs
@@ -726,7 +762,17 @@ class PaperBot:
         p["trough"] = min(p.get("trough") or 1.0, m)
         sold, got, stage = p.get("sold") or 0.0, p.get("got_sol") or 0.0, p.get("stage") or 0
         size, reason = p["size_sol"], force
-        if cfg.get("scale"):
+        if cfg.get("copy"):                                      # sell the share the copied wallet sold, nothing else
+            left = p.get("his_left")
+            if not reason and left is not None and left <= OUT_LEFT:
+                reason = "ví gốc đã bán hết"
+            elif not reason and left is not None and (1 - left) > sold + 0.01:
+                part = (1 - left) - sold
+                got, sold, stage = got + part * m * size, 1 - left, stage + 1
+                self._set(db, p, sold=round(sold, 4), got_sol=round(got, 9), stage=stage, peak=round(peak, 4))
+            if not reason and p.get("entry_t") and t - p["entry_t"] >= MAX_HOLD_S:
+                reason = "hết 72 giờ"
+        elif cfg.get("scale"):
             if not reason and stage == 0 and m <= 1 - cfg["sl"]:
                 reason = f"cắt lỗ -{cfg['sl']:.0%}"
             if not reason and stage == 0 and m >= cfg["first"]:
@@ -879,7 +925,7 @@ def report(store, since: float = 0, engine=None) -> dict:
            "signals": len({r["mint"] for r in rows}), "since": since}
     for name, cfg in CONFIGS.items():
         rs = [r for r in rows if r["cfg"] == name]
-        if not rs and name not in OPEN_PLANS + ("F", "M", "W", "DH", "DHR", "DS", "DSR", "DB", "DBR", "DF", "DFR") + FUND_PLANS:
+        if not rs and name not in OPEN_PLANS + ("F", "M", "W", "DH", "DHR", "DS", "DSR", "DB", "DBR", "DF", "DFR", "CP", "CP0") + FUND_PLANS:
             continue
         done = [r for r in rs if r["status"] == "closed" and r["ratio"] is not None]
         nets = [r["ratio"] - 1 for r in done]

@@ -200,6 +200,9 @@ class SmartBook:
         return co[0] if co else w
 
 
+from insiders.copytrade import COPY_MIN_SOL  # noqa: E402
+
+
 class Coin:
     __slots__ = ("mint", "creator", "t0", "seen", "buyers", "smart", "keys", "first_buy", "signals", "dev_tokens", "dev_sold",
                  "create_slot", "slot_buyers", "early_buyers", "row", "dirty", "tx_buyers", "snipe5", "maxp", "minp", "last_t",
@@ -249,6 +252,8 @@ class Engine:
         self.late: dict[str, dict] = {}                        # closed coins (120 min .. 24 h): price only, for the snapshots
         from insiders.ncbot import PaperBot
         self.bot = PaperBot(store, now, sol_usd=lambda: self.sol_usd)   # PAPER only: nothing is signed or sent
+        from insiders.copytrade import wallets as copy_wallets
+        self.copy_wallets = copy_wallets()                      # paper copy trading (plans CP / CP0)
         self.bot.book = self.book
         from insiders.devwatch import DevWatch
         from insiders.gradwatch import GradWatch
@@ -548,6 +553,8 @@ class Engine:
         c.hold[e["user"]] = c.hold.get(e["user"], 0.0) + (tok if e["buy"] else -tok)
         if e.get("vsol") and e.get("vtok") and r["platform"] == "pump.fun":
             c.vs = (e["vsol"], e["vtok"])
+            if e["buy"] and sol >= COPY_MIN_SOL and e["user"] in self.copy_wallets and not dev:
+                self.bot.open_copy(db, c, e["user"], self.copy_wallets[e["user"]], sol, t, seen, *c.vs)   # paper copy
             if c.mint in self.bot.pos:
                 self.bot.on_trade(db, c.mint, t, *c.vs)
         out = []

@@ -1,0 +1,70 @@
+"""Paper copy trading (insiders.copytrade): CP (our delay) and CP0 (no delay) open on the copied wallet's buy and sell
+the share the wallet sells, read from its token balance."""
+from insiders import copytrade as CT
+from insiders import ncbot as NB
+from test_newcoins import MINT, T0, W, create, drain, eng, logs, trade
+
+GURU = W[3]
+
+
+def setup(tmp_path):
+    st, e = eng(tmp_path)
+    e.sol_usd = 100.0
+    e.copy_wallets = {GURU: "guru"}
+    e.put("c", 100, logs(create()), T0 + 1)
+    e.step(drain(e))
+    return st, e
+
+
+def rows(st):
+    return {r["cfg"]: r for r in st.q("SELECT * FROM nc_paper WHERE cfg IN ('CP','CP0')")}
+
+
+def test_copy_opens_on_the_wallets_buy_and_follows_its_selling(tmp_path):
+    st, e = setup(tmp_path)
+    e.put("dust", 101, logs(trade(GURU, 0.01, 10, ts=T0 + 5, vsol=30_010_000_000)), T0 + 6)    # dust: not copied
+    e.step(drain(e))
+    assert not rows(st)
+    e.put("buy", 102, logs(trade(GURU, 2.0, 1000, ts=T0 + 10, vsol=32_000_000_000, vtok=1_006_000_000_000_000)), T0 + 11)
+    e.step(drain(e))
+    r = rows(st)
+    assert r["CP0"]["status"] == "open" and r["CP"]["status"] == "pending" and "chép guru" in r["CP"]["note"]
+    assert CT.wallet_of(r["CP"]["note"]) == GURU
+    e.put("buy2", 103, logs(trade(GURU, 1.0, 500, ts=T0 + 12, vsol=33_000_000_000, vtok=975_000_000_000_000)), T0 + 13)
+    e.put("x", 104, logs(trade(W[0], 0.5, 100, ts=T0 + 16, vsol=33_500_000_000, vtok=960_000_000_000_000)), T0 + 16)
+    e.step(drain(e))
+    assert len(st.q("SELECT 1 FROM nc_paper WHERE cfg='CP'")) == 1                    # once per coin
+    assert rows(st)["CP"]["status"] == "open"
+
+    bal = {"v": 1000.0}
+
+    def rpc(method, params):
+        assert method == "getTokenAccountsByOwner" and params[0] == GURU and params[1] == {"mint": MINT}
+        return {"value": [{"account": {"data": {"parsed": {"info": {"tokenAmount": {"amount": str(int(bal["v"]))}}}}}}]}
+    t = [T0 + 30]
+    cw = CT.CopyWatch(e.bot, rpc, now=lambda: t[0])
+    assert cw.poll_once() == 1
+    bal["v"] = 400.0                                             # the wallet sold 60 %
+    t[0] += CT.POLL_S + 1
+    cw.poll_once()
+    e.put("y", 105, logs(trade(W[1], 0.2, 50, ts=T0 + 50, vsol=33_700_000_000, vtok=955_000_000_000_000)), T0 + 50)
+    e.step(drain(e))
+    r = rows(st)
+    assert abs(r["CP"]["sold"] - 0.6) < 1e-3 and r["CP"]["stage"] == 1 and r["CP"]["status"] == "open"
+    bal["v"] = 0.0                                               # out
+    t[0] += CT.POLL_S + 1
+    cw.poll_once()
+    e.put("z", 106, logs(trade(W[2], 0.2, 50, ts=T0 + 70, vsol=33_900_000_000, vtok=950_000_000_000_000)), T0 + 70)
+    e.step(drain(e))
+    r = rows(st)
+    assert all(x["status"] == "closed" and x["reason"] == "ví gốc đã bán hết" for x in r.values())
+    assert r["CP0"]["ratio"] > r["CP"]["ratio"]                  # the delay costs: CP bought higher
+
+
+def test_restart_knows_the_copied_wallet(tmp_path):
+    st, e = setup(tmp_path)
+    e.put("buy", 102, logs(trade(GURU, 2.0, 1000, ts=T0 + 10, vsol=32_000_000_000, vtok=1_006_000_000_000_000)), T0 + 11)
+    e.step(drain(e))
+    bot = NB.PaperBot(st, lambda: T0 + 20)
+    got = [p for ps in bot.pos.values() for p in ps if p["cfg"] in ("CP", "CP0")]
+    assert len(got) == 2 and all(p["copy_wallet"] == GURU for p in got)
