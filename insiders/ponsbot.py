@@ -117,7 +117,8 @@ class PonsBot:
         r = p / p_["entry_p"]
         if t - p_["entry_t"] > MAX_HOLD_S:
             return self._close(p_, t, p, "hết 15 phút")
-        p_["peak"] = max(p_["peak"], r)
+        if r > (p_.get("peak") or 1.0):
+            self._set(p_, peak=r)                            # kept on disk: a restart must not forget an armed trailing stop
         if r <= 1 - SL:
             return self._close(p_, t, p, "cắt lỗ -20%")
         if p_["peak"] >= ARM and r <= p_["peak"] * (1 - TRAIL):

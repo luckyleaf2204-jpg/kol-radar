@@ -58,6 +58,20 @@ def test_trailing_after_arm(tmp_path):
     assert row["reason"].startswith("trailing") and row["ratio"] < 1.19
 
 
+def test_armed_trailing_survives_restart(tmp_path):
+    b = bot(tmp_path)
+    launched(b)
+    buy(b, 1010, 0.9, 1.0)
+    buy(b, 1020, 0.01, 1.0)                             # entry at 1.0
+    buy(b, 1030, 0.5, 1.5)                              # peak 1.5 (armed)
+    b.db.commit()
+    b2 = bot(tmp_path)                                  # task restart: the open trade is reloaded from disk
+    assert b2.open[CUR]["peak"] == 1.5
+    sell(b2, 1050, 0.1, 1.19)                           # below 1.5 * 0.8 -> trailing exit, not kept open
+    row = dict(b2.db.execute("SELECT * FROM pos").fetchone())
+    assert row["status"] == "closed" and row["reason"].startswith("trailing")
+
+
 def test_too_old_or_not_eth_never_signals(tmp_path):
     b = bot(tmp_path)
     launched(b)
