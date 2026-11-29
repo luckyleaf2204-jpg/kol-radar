@@ -474,7 +474,7 @@ def nc_get(nc, store, path: str, raw: str) -> tuple[int, object]:
                 more = [m for m in traded_mints(st, eng.copy_wallets, time.time() - age) if m not in have]
                 if more:
                     rows += N.coins(st, age, limit, eng.book, mints=more)
-                copy_list(st, rows, eng.copy_wallets, eng.bot, since=time.time() - age)
+                copy_list(st, rows, eng.copy_wallets, eng.bot, since=time.time() - age, watch=getattr(eng, "copywatch", None))
             except Exception as e:
                 print(f"[nc] copy list: {type(e).__name__}: {e}", flush=True)
         di = getattr(eng, "devinfo", None) if eng else None
@@ -1160,7 +1160,7 @@ def serve(host: str = "127.0.0.1", port: int = 8780, watch: bool = True, svc: In
         from insiders.copytrade import CopyWatch
         from insiders.watch import Rpc
         eng = nc[0]
-        eng.copywatch = CopyWatch(eng.bot, Rpc(gap_s=0.5))
+        eng.copywatch = CopyWatch(eng.bot, Rpc(gap_s=0.5), store=eng.s, wallets_map=eng.copy_wallets)
         health["copy"] = eng.copywatch.stat
         threading.Thread(target=eng.copywatch.run_forever, args=(threading.Event(),), daemon=True, name="copywatch").start()
         threading.Thread(target=eng.devinfo.run_forever, args=(threading.Event(),), daemon=True, name="devinfo").start()

@@ -48,8 +48,12 @@ class CopyWatch:
     """Reads the copied wallets' balances of the tokens the paper positions hold; sets p["his_left"] (share of the
     wallet's peak balance it still holds). Never trades."""
 
-    def __init__(self, bot, rpc, now=time.time):
-        self.bot, self.rpc, self.now = bot, rpc, now
+    LIST_S = 7200.0                     # the coins a copied wallet bought in the last 2 h are read too (for the page)
+    LIST_POLL_S = 30.0
+
+    def __init__(self, bot, rpc, now=time.time, store=None, wallets_map=None):
+        self.bot, self.rpc, self.now, self.store, self.wallets_map = bot, rpc, now, store, wallets_map or {}
+        self.held: dict[tuple[str, str], dict] = {}            # (wallet, mint) -> {"peak", "left", "t"} for the page
         self.stat = {"polls": 0, "errors": 0, "error": None, "watching": 0}
 
     def targets(self) -> dict[tuple[str, str], list[dict]]:
@@ -58,6 +62,11 @@ class CopyWatch:
             for p in list(ps):
                 if p.get("copy_wallet") and p["status"] in ("pending", "open"):
                     out.setdefault((p["copy_wallet"], mint), []).append(p)
+        if self.store is not None and self.wallets_map:         # the page's coins: no position needed
+            since = self.now() - self.LIST_S
+            for m in traded_mints(self.store, self.wallets_map, since):
+                for w in self.wallets_map:
+                    out.setdefault((w, m), [])
         return out
 
     def poll_once(self) -> int:
@@ -65,10 +74,13 @@ class CopyWatch:
         self.stat["watching"] = len(tg)
         now, n = self.now(), 0
         for (w, mint), ps in tg.items():
-            if now - min(p.get("copy_t") or now for p in ps) < FIRST_POLL_S:
-                continue
-            last = min(p.get("his_polled") or 0 for p in ps)
-            if now - last < POLL_S:
+            h = self.held.get((w, mint)) or {}
+            if ps:
+                if now - min(p.get("copy_t") or now for p in ps) < FIRST_POLL_S:
+                    continue
+                if now - min(p.get("his_polled") or 0 for p in ps) < POLL_S:
+                    continue
+            elif now - (h.get("t") or 0) < self.LIST_POLL_S:
                 continue
             try:
                 bal = token_balance(self.rpc, w, mint)
@@ -82,6 +94,11 @@ class CopyWatch:
                 peak = max(p.get("his_peak") or 0.0, bal)
                 p["his_peak"], p["his_polled"] = peak, now
                 p["his_left"] = (bal / peak) if peak > 0 else 0.0
+            pk = max(h.get("peak") or 0.0, bal)                 # for the page: never seen holding -> unknown (None)
+            self.held[(w, mint)] = {"peak": pk, "left": (bal / pk) if pk > 0 else (0.0 if h else None), "t": now, "bal": bal}
+        if len(self.held) > 2000:
+            for k in sorted(self.held, key=lambda k: self.held[k]["t"])[:500]:
+                del self.held[k]
         return n
 
     def run_forever(self, stop: threading.Event) -> None:
@@ -104,7 +121,7 @@ def wallet_of(note_text: str | None) -> str | None:
     return m.group(1) if m else None
 
 
-def for_list(store, coins: list[dict], wallets_map: dict[str, str], bot=None, since: float | None = None) -> None:
+def for_list(store, coins: list[dict], wallets_map: dict[str, str], bot=None, since: float | None = None, watch=None) -> None:
     """Adds c["copy"] to the coins a copied wallet traded (owner: show it in "Đáng chú ý"): its real buys (>= COPY_MIN_SOL)
     and sells on the curve, the MC at its first buy, and the share of its peak balance it still holds (read by CopyWatch
     for the coins a paper position follows). One indexed query per copied wallet (nc_trade (wallet, t))."""
@@ -114,6 +131,9 @@ def for_list(store, coins: list[dict], wallets_map: dict[str, str], bot=None, si
     t0 = since if since is not None else min(c.get("t_create") or 0 for c in coins)
     by = {c["mint"]: c for c in coins}
     left = {}
+    for k, h in list((watch.held if watch is not None else {}).items()):
+        if h.get("left") is not None:
+            left[k] = h["left"]
     for ps in list((bot.pos if bot is not None else {}).values()):
         for p in list(ps):
             if p.get("copy_wallet") and p.get("his_left") is not None:
@@ -140,6 +160,8 @@ def for_list(store, coins: list[dict], wallets_map: dict[str, str], bot=None, si
             if not a["buys"] and not a["sells"]:
                 continue
             a["left"] = left.get((w, m))
+            if a["left"] is None and watch is not None and (w, m) in watch.held and watch.held[(w, m)].get("bal") == 0:
+                a["left"] = 0.0                                  # read 0 and never seen holding: it is out (sold fast)
             a["buy_sol"], a["sell_sol"] = round(a["buy_sol"], 4), round(a["sell_sol"], 4)
             by[m].setdefault("copy", []).append(a)
 

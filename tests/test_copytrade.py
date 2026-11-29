@@ -94,3 +94,20 @@ def test_the_copied_traders_coins_are_listed_past_the_newest_limit(tmp_path):
     assert CT.traded_mints(st, {GURU: "guru"}, T0) == [MINT]
     got = N.coins(st, mints=[MINT])
     assert [c["mint"] for c in got] == [MINT] and N.coins(st, mints=[]) == []
+
+
+def test_the_page_knows_when_the_trader_sold_off_the_curve(tmp_path):
+    st, e = setup(tmp_path)
+    e.copy_wallets = {}                                          # no paper position: only the page's view
+    st.db.execute("INSERT INTO nc_trade (mint, sig, wallet, buy, sol, tokens, price, t, slot, seen_at, dev, smart) "
+                  "VALUES (?, 's1', ?, 1, 2.0, 1000, 3e-8, ?, 1, ?, 0, 0)", (MINT, GURU, T0 + 10, T0 + 11))
+    st.db.commit()
+    bal = {"v": 0.0}
+
+    def rpc(method, params):
+        return {"value": [{"account": {"data": {"parsed": {"info": {"tokenAmount": {"amount": str(int(bal["v"]))}}}}}}]}
+    cw = CT.CopyWatch(e.bot, rpc, now=lambda: T0 + 100, store=st, wallets_map={GURU: "guru"})
+    assert cw.poll_once() == 1
+    coins = [{"mint": MINT, "t_create": T0}]
+    CT.for_list(st, coins, {GURU: "guru"}, e.bot, watch=cw)
+    assert coins[0]["copy"][0]["left"] == 0.0                    # sold everything elsewhere (PumpSwap...)
