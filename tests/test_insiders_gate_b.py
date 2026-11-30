@@ -115,6 +115,7 @@ def test_migration_backup_holds_wal_rows(tmp_path):
 
 def test_service_backs_up_before_loading_state(tmp_path, monkeypatch):
     from insiders import service as SV
+    monkeypatch.setenv("INSIDER_BACKUP_SYNC", "1")             # the old blocking copy (default: behind the open page)
     (tmp_path / "insider_watch.json").write_text("{}", encoding="utf-8")
     seen = {}
 
@@ -131,3 +132,23 @@ def test_service_backs_up_before_loading_state(tmp_path, monkeypatch):
     with pytest.raises(StopHere):
         svc.start_watch(tmp_path / "insider_watch.json")
     assert seen["backups"] and seen["backups"][0]["reason"] == "start"
+
+
+def test_service_backup_runs_behind_the_start(tmp_path, monkeypatch):
+    from insiders import service as SV
+    import insiders.watch as W
+    (tmp_path / "insider_watch.json").write_text("{}", encoding="utf-8")
+    monkeypatch.delenv("INSIDER_BACKUP_SYNC", raising=False)
+
+    class StopHere(Exception):
+        pass
+
+    def fake_watcher(*a, **k):
+        raise StopHere
+    monkeypatch.setattr(W, "Watcher", fake_watcher)
+    svc = SV.InsiderService.__new__(SV.InsiderService)
+    svc.result = {"vip": {}}
+    with pytest.raises(StopHere):
+        svc.start_watch(tmp_path / "insider_watch.json")
+    assert svc.wait_backup() is True                             # a seed update waits for it, then sees the copy
+    assert B.backups(tmp_path)[0]["reason"] == "start"

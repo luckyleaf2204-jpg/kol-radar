@@ -53,6 +53,13 @@ class InsiderService:
         created = ((w.state.get("meta") or {}).get(mint) or {}).get("created_ts") if w else None
         return self.charts.candles(mint, created)
 
+    def wait_backup(self) -> bool:
+        """Waits for this start's backup (if one is running); True when a copy was made."""
+        t = getattr(self, "backup_thread", None)
+        if t is not None:
+            t.join()
+        return getattr(self, "last_backup", None) is not None
+
     def start_watch(self, state_path: Path) -> bool:
         """Start the 5-minute deployer watch in a daemon thread (public RPC; no key needed)."""
         if getattr(self, "watcher", None) or not self.result:
@@ -62,11 +69,20 @@ class InsiderService:
         levels = tuple(x for x in (os.environ.get("INSIDER_ALERT_LEVELS") or "hold,vip,vipstrong").split(",") if x)
         from insiders.paper import jupiter_quote
         from insiders import backup as B
-        try:                                                  # B1: a verified copy of the state before it is loaded
-            self.last_backup = B.backup(Path(state_path).parent, reason="start")
-            self.backup_error = None
-        except Exception as e:                                # never blocks the start; shown on /healthz
-            self.last_backup, self.backup_error = None, f"{type(e).__name__}: {str(e)[:120]}"
+        self.last_backup, self.backup_error = None, None
+
+        def _backup():                                        # B1: a verified copy of the state (shown on /healthz)
+            try:
+                self.last_backup = B.backup(Path(state_path).parent, reason="start")
+            except Exception as e:
+                self.last_backup, self.backup_error = None, f"{type(e).__name__}: {str(e)[:120]}"
+        # owner 2026-11-30: the page opens at once, the ~3.5 min copy of the 1.8 GB database runs behind it (the page was
+        # down - 502 - for every restart). Schema changes keep their own copy first (Store: .v<N>.bak); a research seed
+        # update waits for this copy (wait_backup). INSIDER_BACKUP_SYNC=1: the old blocking copy.
+        self.backup_thread = threading.Thread(target=_backup, daemon=True, name="backup")
+        self.backup_thread.start()
+        if os.environ.get("INSIDER_BACKUP_SYNC") == "1":
+            self.backup_thread.join()
         self.watcher = Watcher(self.result, state_path, notify=telegram_sender(tok, chat) if tok and chat else None,
                                notify_levels=levels,
                                paper_quote=jupiter_quote if (os.environ.get("INSIDER_PAPER") or "0") == "1" else None,   # off: trace only

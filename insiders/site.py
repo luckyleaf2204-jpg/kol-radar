@@ -825,7 +825,7 @@ def open_esm(sdir: Path, backup_ok: bool = True):
         ver = seed_version(src)
         st.seed_info["version"] = ver[:12]
         have = st.q("SELECT COUNT(*) AS n FROM esm_coin")[0]["n"]
-        if have and st.get("esm_seed_version") != ver and not backup_ok:
+        if have and st.get("esm_seed_version") != ver and not (backup_ok() if callable(backup_ok) else backup_ok):
             st.seed_info["error"] = "chưa nạp seed mới: lần khởi động này không có bản sao lưu (dữ liệu cũ giữ nguyên)"
             print(f"[insiders] Early Smart Money: {st.seed_info['error']}", flush=True)
         elif not have or st.get("esm_seed_version") != ver:
@@ -1146,7 +1146,8 @@ def serve(host: str = "127.0.0.1", port: int = 8780, watch: bool = True, svc: In
     if callers_app is not False and (os.environ.get("CALLERS") or "1") != "0":
         callers = callers_app or _callers_app(svc, sdir, start=watch)
     # updating existing research data needs this start's backup (taken in start_watch); a first import does not
-    esm = open_esm(sdir, backup_ok=getattr(svc, "last_backup", None) is not None or not started)
+    esm = open_esm(sdir, backup_ok=(lambda: svc.wait_backup()) if started and hasattr(svc, "wait_backup") else
+                   (getattr(svc, "last_backup", None) is not None or not started))   # a seed update waits for the copy
     health["esm"] = esm is not None
     nc = open_newcoins(sdir, on=bool(started))
     health["newcoins"] = nc is not None
