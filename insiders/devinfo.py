@@ -18,7 +18,8 @@ import time
 SUPPLY = 1e9
 CURVE_MAX_MC_SOL = 450.0             # a standard pump.fun curve tops out ~411 SOL MC: a higher "peak" is bad data
 DEV_WIN_USD = 20_000.0                # "successful" coin = ATH at least this (owner: MC 20-30K is a typical ceiling)
-STATS_TTL_S = 120.0
+STATS_TTL_S = 600.0                  # a dev's history barely moves in 10 min; a refresh of the page's 400 devs costs ~5 s
+DEV_CAP = 300                         # a serial maker (up to ~2,000 coins): only its newest DEV_CAP coins are read, the count stays exact
 PROFILE_TTL_S = 86400.0
 PROFILE_MISS_TTL_S = 3600.0
 PROFILE_GAP_S = 1.5
@@ -45,6 +46,8 @@ class DevInfo:
         self.prof_set: set[str] = set()
         self.backoff = PROFILE_GAP_S
         self.stats_c: dict[str, tuple[float, dict]] = {}
+        self.total_c: dict[str, int] = {}                     # creator -> all its coins (when more than DEV_CAP were read)
+        self.fetch_lock = threading.Lock()                    # one refresh at a time: other page requests use what is known
         self.born: list[dict] = []                            # new coins whose dev wallets are being checked (plans DB / DF)
         self.on_hit = None                                    # callback(kind "DB" | "DF", mint, why, t_create)
         self.prof: dict[str, tuple[float, dict | None]] = {}
@@ -55,35 +58,68 @@ class DevInfo:
 
     # ------------------------------------------------------------------ coins and ATH (our data)
     def raw(self, creators) -> dict[str, list[dict]]:
-        """creator -> its coins seen by the stream (one indexed query per 200 creators, cached STATS_TTL_S)."""
+        """creator -> its coins seen by the stream (indexed queries per 200 creators, cached STATS_TTL_S). Unknown creators
+        are read now (one request at a time); expired ones are refreshed by ONE request while the others use the old
+        record (concurrent page polls used to redo the same ~5 s of reads in parallel: 50 s responses)."""
         now = self.now()
         want = [c for c in dict.fromkeys(creators) if c][:MAX_CREATORS]
         with self.lock:
-            miss = [c for c in want if not (c in self.stats_c and now - self.stats_c[c][0] < STATS_TTL_S)]
+            missing = [c for c in want if c not in self.stats_c]
+            stale = [c for c in want if c in self.stats_c and now - self.stats_c[c][0] >= STATS_TTL_S]
+        if missing:
+            with self.fetch_lock:
+                with self.lock:
+                    missing = [c for c in missing if c not in self.stats_c]
+                self._load(missing, now)
+        if stale and self.fetch_lock.acquire(blocking=False):
+            try:
+                self._load(stale, now)
+            finally:
+                self.fetch_lock.release()
+        with self.lock:
+            return {c: self.stats_c[c][1] for c in want if c in self.stats_c}
+
+    _COLS = ("c.mint, c.symbol, c.t_create, c.price, c.dev_sold, "
+             "(SELECT MAX(o.max_price) FROM nc_obs o WHERE o.mint = c.mint) AS mx, "
+             "(SELECT MAX(o.migrated) FROM nc_obs o WHERE o.mint = c.mint) AS grad ")
+
+    def _load(self, miss: list[str], now: float) -> None:
+        q = _rq(self.s)
         for i in range(0, len(miss), 200):
             part = miss[i:i + 200]
-            rows = _rq(self.s)(
-                "SELECT c.creator, c.mint, c.symbol, c.t_create, c.price, c.dev_sold, "
-                "(SELECT MAX(o.max_price) FROM nc_obs o WHERE o.mint = c.mint) AS mx, "
-                "(SELECT MAX(o.migrated) FROM nc_obs o WHERE o.mint = c.mint) AS grad "
-                f"FROM nc_coin c WHERE c.creator IN ({','.join('?' * len(part))})", part)
+            ph = ",".join("?" * len(part))
+            n = {r["creator"]: r["n"] for r in q(f"SELECT creator, COUNT(*) AS n FROM nc_coin WHERE creator IN ({ph}) GROUP BY creator", part)}
+            light = [c for c in part if n.get(c, 0) <= DEV_CAP]
             by = {c: [] for c in part}
-            for r in rows:
-                by[r["creator"]].append(r)
-            for r in _rq(self.s)(                                 # coins these wallets SIGNED for another creator
-                    "SELECT s.signer, c.mint, c.symbol, c.t_create, c.price, c.dev_sold, "
-                    "(SELECT MAX(o.max_price) FROM nc_obs o WHERE o.mint = c.mint) AS mx, "
-                    "(SELECT MAX(o.migrated) FROM nc_obs o WHERE o.mint = c.mint) AS grad "
-                    f"FROM nc_signer s JOIN nc_coin c ON c.mint = s.mint WHERE s.signer IN ({','.join('?' * len(part))})", part):
+            if light:
+                for r in q(f"SELECT c.creator, {self._COLS} FROM nc_coin c WHERE c.creator IN ({','.join('?' * len(light))})", light):
+                    by[r["creator"]].append(r)
+            for c in part:
+                if n.get(c, 0) > DEV_CAP:                         # newest DEV_CAP only (the (creator) index, then a sort)
+                    by[c] = q(f"SELECT c.creator, {self._COLS} FROM nc_coin c WHERE c.creator=? ORDER BY c.t_create DESC LIMIT ?", (c, DEV_CAP))
+            for r in q(                                           # coins these wallets SIGNED for another creator
+                    f"SELECT s.signer, {self._COLS} FROM nc_signer s JOIN nc_coin c ON c.mint = s.mint WHERE s.signer IN ({ph}) "
+                    f"LIMIT {DEV_CAP * 4}", part):
                 by[r["signer"]].append({**r, "signed": True})
             with self.lock:
                 for c, v in by.items():
                     self.stats_c[c] = (now, v)
+                    if n.get(c, 0) > DEV_CAP:
+                        self.total_c[c] = n[c]
+                    else:
+                        self.total_c.pop(c, None)
                 if len(self.stats_c) > 20000:
                     for k in sorted(self.stats_c, key=lambda k: self.stats_c[k][0])[:5000]:
                         del self.stats_c[k]
-        with self.lock:
-            return {c: self.stats_c[c][1] for c in want if c in self.stats_c}
+                        self.total_c.pop(k, None)
+
+    def _count(self, w: str, s: dict) -> dict:
+        """A serial maker read capped: its coin count is the real one (minus the coin shown)."""
+        t = self.total_c.get(w)
+        if t:
+            s["coins"] = max(s["coins"], t - 1)
+            s["capped"] = DEV_CAP
+        return s
 
     @staticmethod
     def summary(coins: list[dict], px: float | None, exclude: set[str]) -> dict:
@@ -302,13 +338,13 @@ class DevInfo:
         for c in coins:
             for key, w in (("dev", c.get("creator")), ("dev_signer", sg.get(c.get("mint")))):
                 if w and w in raw:
-                    s = self.summary(raw[w], px, {c["mint"]})
+                    s = self._count(w, self.summary(raw[w], px, {c["mint"]}))
                     s.pop("recent")
                     c[key] = {**s, **self.facts(w), "wallet": w}
 
     def for_coin(self, creator: str, mint: str, balances=None) -> dict:
         """The creator's full record (+ tokens when balances is given); see signer_for_coin for the signing wallet."""
-        st = self.summary(self.raw([creator]).get(creator) or [], self.sol_usd(), {mint})
+        st = self._count(creator, self.summary(self.raw([creator]).get(creator) or [], self.sol_usd(), {mint}))
         self.ask([creator])
         out = {**st, **self.facts(creator), "win_usd": DEV_WIN_USD, "wallet": creator}
         if balances is not None:

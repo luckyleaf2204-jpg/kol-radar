@@ -44,8 +44,12 @@ function beep() {
   try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain();
     o.frequency.value = 880; g.gain.value = 0.06; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + 0.15); } catch (_) { /* no audio */ }
 }
-async function api(path) {
-  const r = await fetch(path, { headers: { "X-Access-Code": S.code }, cache: "no-store" });
+async function api(path, ms = 30000) {                       // a hung server shows an error instead of waiting forever
+  const ac = new AbortController(), to = setTimeout(() => ac.abort(), ms);
+  let r;
+  try { r = await fetch(path, { headers: { "X-Access-Code": S.code }, cache: "no-store", signal: ac.signal }); }
+  catch (e) { throw new Error(e.name === "AbortError" ? `máy chủ không trả lời sau ${ms / 1000} giây` : "mất kết nối"); }
+  finally { clearTimeout(to); }
   if (r.status === 401) { login(); throw new Error("auth"); }
   if (!r.ok) throw new Error("http " + r.status);
   return r.json();
@@ -293,6 +297,7 @@ function alerts(coins) {
   LS.set("nc.alerted", Array.from(S.alerted).slice(-500));
 }
 async function tick() {
+  S.ticking = true;
   try {
     const [st, d] = await Promise.all([api("/api/nc/status"), api(`/api/nc/coins?age=${Math.max(F.age, 900)}`)]);
     S.status = st; S.skew = d.now - Date.now() / 1000; S.solUsd = d.sol_usd || (st.metrics && st.metrics.sol_usd) || null;
@@ -304,6 +309,7 @@ async function tick() {
     S.first = false;
     if (S.open) refreshSide();
   } catch (e) { if (e.message !== "auth") $("#live").querySelector("b").textContent = "LỖI: " + e.message; }
+  finally { S.ticking = false; }
 }
 
 // ---------------------------------------------------------------- right panel
@@ -401,7 +407,7 @@ async function showReport() {
   $("#mlist").hidden = true; S.open = null; $("#side").hidden = false;
   $("#side").innerHTML = `<button class="ghost x" id="cx">Đóng ✕</button><h2>Báo cáo quan sát</h2><div class="sub">Đang tính…</div>`;
   $("#cx").onclick = closeSide;
-  const r = await api("/api/nc/report");
+  const r = await api("/api/nc/report", 120000);
   const pct = (v) => v === undefined ? "–" : `${fmt(v * 100, 1)}%`;
   const rows = Object.entries(r.groups).map(([g, s]) => `<tr><td>${esc(g)}</td><td class="r">${s.coins}</td>` +
     ["1h", "6h", "24h"].map((h) => s[h].n ? `<td class="r">${pct(s[h].hit_2x)}<div class="why">sập ${pct(s[h].crash)} · n ${s[h].n}</div></td>` : `<td class="r">–</td>`).join("") + "</tr>").join("");
@@ -612,5 +618,5 @@ $$("#tabs button").forEach((b) => b.onclick = () => (b.dataset.view === "bot" ? 
 setView(location.hash === "#wallets" ? "wallets" : "coins");
 setInterval(() => { if (S.view === "wallets") loadWallets(); }, 60000);
 tick().then(() => { const h = location.hash.slice(1); if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(h)) openCoin(h); });
-setInterval(tick, 2500);
+setInterval(() => { if (!S.ticking) tick(); }, 2500);       // never stack polls: a slow answer used to pile up ~20 requests per tab
 setInterval(ages, 1000);

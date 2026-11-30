@@ -147,3 +147,26 @@ def test_new_coin_dev_wallets_rich_or_followed_call_the_paper_plans(tmp_path):
     t[0] += D.BORN_MAX_AGE_S + 1
     di.work()
     assert di.stat["born_prof_missed"] == 1 and not di.born
+
+
+def test_serial_maker_read_capped_but_counted(tmp_path, monkeypatch):
+    monkeypatch.setattr(D, "DEV_CAP", 2)
+    di = D.DevInfo(store(tmp_path), sol_usd=lambda: PX)           # devA has 4 coins > cap 2: newest 2 read
+    rows = [{"mint": "zz", "creator": "devA"}]
+    di.for_list(rows)
+    assert len(di.stats_c["devA"][1]) == 2 and rows[0]["dev"]["coins"] == 3 and rows[0]["dev"]["capped"] == 2
+
+
+def test_expired_record_is_not_reread_while_another_request_refreshes(tmp_path):
+    t = [1000.0]
+    di = D.DevInfo(store(tmp_path), sol_usd=lambda: PX, now=lambda: t[0])
+    di.raw(["devA"])
+    first = di.stats_c["devA"][0]
+    t[0] += D.STATS_TTL_S + 1
+    di.fetch_lock.acquire()                                        # another page request is refreshing
+    try:
+        assert len(di.raw(["devA"])["devA"]) == 4 and di.stats_c["devA"][0] == first   # old record, no wait
+    finally:
+        di.fetch_lock.release()
+    di.raw(["devA"])
+    assert di.stats_c["devA"][0] == t[0]                           # refreshed once the lock is free
