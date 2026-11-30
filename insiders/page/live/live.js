@@ -296,12 +296,53 @@ function alerts(coins) {
   }
   LS.set("nc.alerted", Array.from(S.alerted).slice(-500));
 }
+// ---------------------------------------------------------------- "dev mạnh" alerts (server: insiders.devinfo)
+// shown on the page, with sound, vibration and a system notification (needs the permission; phones use the service worker)
+let swReg = null;
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/live/sw.js").then((r) => { swReg = r; }).catch(() => {});
+function sysNotify(title, body, url) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const opt = { body, tag: url, data: { url }, vibrate: [200, 100, 200], requireInteraction: true };
+  if (swReg && swReg.showNotification) { swReg.showNotification(title, opt).catch(() => {}); return; }
+  try { new Notification(title, opt); } catch (_) { /* phone without service worker */ }
+}
+function notifBtn() {
+  const b = $("#notifbtn"); if (!b) return;
+  const ok = "Notification" in window;
+  b.textContent = !ok ? "Trình duyệt này không hỗ trợ thông báo" : Notification.permission === "granted" ? "🔔 Thông báo đã bật" :
+    Notification.permission === "denied" ? "Thông báo bị chặn (mở lại trong cài đặt trình duyệt)" : "🔔 Bật thông báo trên máy này";
+  b.disabled = !ok || Notification.permission !== "default";
+  b.onclick = () => Notification.requestPermission().then(() => { notifBtn(); if (Notification.permission === "granted") sysNotify("KOL-Radar", "Thông báo đã bật: sẽ báo khi có DEV MẠNH", "/"); });
+}
+function devAlerts(list, rule) {
+  const box = $("#devalerts"), t = now();
+  const recent = list.filter((a) => t - a.t < 7200);
+  box.hidden = !recent.length;
+  const r = rule || {};
+  box.innerHTML = recent.length ? `<b>🔔 DEV MẠNH</b> <span class="why" style="display:inline">(followers > ${fmt(r.followers, 0)}, ví > $${fmt(r.usd, 0)}, coin cũ ATH > $${fmt(r.ath, 0)}${r.mode === "any" ? ", chỉ cần 1 điều kiện" : ""})</span>` +
+    recent.slice(0, 5).map((a) => `<a href="#" data-open="${esc(a.mint)}"><b>${esc(a.symbol)}</b> · ${fmt(a.followers, 0)} follower · ví ${a.usd ? "$" + fmt(a.usd, 0) : fmt(a.sol, 1) + " SOL"} · ATH cũ ${a.ath ? "$" + fmt(a.ath, 0) : "–"} · ${age(t - a.t)} trước</a>`).join("") : "";
+  $$("#devalerts a[data-open]").forEach((x) => { x.onclick = (e) => { e.preventDefault(); openCoin(x.dataset.open); }; });
+  for (const a of list) {
+    const key = a.mint + ":devstrong";
+    if (S.alerted.has(key)) continue;
+    S.alerted.add(key);
+    if (S.first && t - a.t > 120) continue;                  // opened later: older alerts listed, not rung again
+    const body = `${fmt(a.followers, 0)} follower · ví ${a.usd ? "$" + fmt(a.usd, 0) : fmt(a.sol, 1) + " SOL"} · coin cũ ATH ${a.ath ? "$" + fmt(a.ath, 0) : "–"}`;
+    toast(`🔔 <b>DEV MẠNH</b> <b>${esc(a.symbol)}</b> · ${esc(body)} <a href="#" data-open="${esc(a.mint)}">xem</a>`);
+    $("#toast a[data-open]").onclick = (e) => { e.preventDefault(); openCoin(a.mint); };
+    beep(); setTimeout(beep, 250);
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+    sysNotify("DEV MẠNH: " + a.symbol, body, "/#" + a.mint);
+    try { LS.set("nc.alerted", [...S.alerted].slice(-500)); } catch (_) { /* full */ }
+  }
+}
+
 async function tick() {
   S.ticking = true;
   try {
     const [st, d] = await Promise.all([api("/api/nc/status"), api(`/api/nc/coins?age=${Math.max(F.age, 900)}`)]);
     S.status = st; S.skew = d.now - Date.now() / 1000; S.solUsd = d.sol_usd || (st.metrics && st.metrics.sol_usd) || null;
-    header(st); alerts(d.coins);
+    header(st); alerts(d.coins); devAlerts(st.dev_alerts || [], st.dev_alert_rule);
     const before = new Set(S.coins.map((c) => c.mint));
     S.coins = d.coins;
     S.seen = S.first ? new Set(d.coins.map((c) => c.mint)) : before;
@@ -620,3 +661,4 @@ setInterval(() => { if (S.view === "wallets") loadWallets(); }, 60000);
 tick().then(() => { const h = location.hash.slice(1); if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(h)) openCoin(h); });
 setInterval(() => { if (!S.ticking) tick(); }, 2500);       // never stack polls: a slow answer used to pile up ~20 requests per tab
 setInterval(ages, 1000);
+notifBtn();

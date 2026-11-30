@@ -28,6 +28,7 @@ PAGE = Path(__file__).with_name("page")
 STATIC = {"/": ("live/index.html", "text/html; charset=utf-8"), "/index.html": ("live/index.html", "text/html; charset=utf-8"),
           "/live/live.js": ("live/live.js", "application/javascript; charset=utf-8"),
           "/live/live.css": ("live/live.css", "text/css; charset=utf-8"),
+          "/live/sw.js": ("live/sw.js", "application/javascript; charset=utf-8"),   # phone notifications only
           # the earlier Insiders dashboard (watch, VIP, paper): secondary menu
           "/dashboard/": ("index.html", "text/html; charset=utf-8"),
           "/app.js": ("app.js", "application/javascript; charset=utf-8"),
@@ -447,6 +448,11 @@ def esm_get(store, path: str, raw: str, svc=None) -> tuple[int, object]:
     return 404, {"error": "route"}
 
 
+def _dev_alert_rule() -> dict:
+    from insiders import devinfo as D
+    return {"followers": D.ALERT_FOLLOWERS, "usd": D.ALERT_USD, "ath": D.ALERT_ATH_USD, "mode": D.ALERT_MODE}
+
+
 def nc_get(nc, store, path: str, raw: str) -> tuple[int, object]:
     """GET /api/nc/{status|coins|coin}: New Coins LIVE (read only). `nc` = (engine, stream) when the stream runs."""
     from insiders import newcoins as N
@@ -457,6 +463,8 @@ def nc_get(nc, store, path: str, raw: str) -> tuple[int, object]:
     if name == "status":
         return 200, {"running": eng is not None, "stream": dict(stream.stat) if stream else None,
                      "metrics": eng.metrics() if eng else None,
+                     "dev_alerts": list((getattr(getattr(eng, "devinfo", None), "alerts", None) or [])[:20]),
+                     "dev_alert_rule": _dev_alert_rule(),
                      "note": None if eng else "luồng coin mới tắt (chạy main.py không --no-watch, hoặc đặt INSIDER_NEWCOINS=1)"}
     if st is None:
         return 503, {"error": "nc_off"}
@@ -1171,6 +1179,11 @@ def serve(host: str = "127.0.0.1", port: int = 8780, watch: bool = True, svc: In
         eng.devinfo = DevInfo(eng.s, sol_usd=lambda: eng.sol_usd, pumpinfo=_pumpinfo(), rpc=Rpc(gap_s=0.5))
         eng.devinfo.on_hit = eng.dev_hit                        # plans DB / DF (paper): a rich or followed dev wallet
         health["devinfo"] = eng.devinfo.stat                    # coverage of the DB / DF checks (born, checked, missed)
+        tok, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+        if tok and chat and (os.environ.get("DEV_ALERT") or "1") != "0":   # "dev mạnh" alert (owner 2026-11-30)
+            from insiders.watch import telegram_sender
+            eng.devinfo.alert = telegram_sender(tok, chat)
+        health["dev_alert"] = {"telegram": eng.devinfo.alert is not None, "recent": eng.devinfo.alerts}
     if nc is not None and (os.environ.get("COPY_WATCH") or "1") != "0":   # copy trading: the copied wallets' selling
         import threading
         from insiders.copytrade import CopyWatch

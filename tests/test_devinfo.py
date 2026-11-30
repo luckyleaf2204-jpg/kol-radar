@@ -170,3 +170,58 @@ def test_expired_record_is_not_reread_while_another_request_refreshes(tmp_path):
         di.fetch_lock.release()
     di.raw(["devA"])
     assert di.stats_c["devA"][0] == t[0]                           # refreshed once the lock is free
+
+
+def test_strong_dev_alert_needs_followers_money_and_a_past_ath(tmp_path):
+    """Owner 2026-11-30: Telegram when the dev has > 3,000 followers, a wallet > $10K and a past coin ATH > $20K."""
+    t = [1000.0]
+    sent = []
+    sol = {"devA": 150, "devA2": 150, "devB": 500, "devC": 1}           # x PX 100 = $15K / $15K / $50K / $100
+    fol = {"devA": 5000, "devA2": 2000, "devB": 9000, "devC": 9000}
+
+    def rpc(method, params):
+        return {"value": [{"lamports": int(sol.get(w, 0) * 1e9)} for w in params[0]]}
+
+    def get_user(url):
+        w = url.rsplit("/", 1)[-1]
+        return {"username": "u_" + w, "followers": fol[w]} if w in fol else None
+    st = store(tmp_path)
+    st.db.execute("UPDATE nc_coin SET creator='devA2' WHERE mint='a1'")   # devA2: a past coin with ATH $5K only... 
+    st.db.execute("INSERT INTO nc_coin (mint, symbol, creator, t_create, price, signals) VALUES ('c9', 'C9', 'devC', 50, 1e-9, '[]')")
+    st.db.execute("INSERT INTO nc_obs (mint, horizon, t, taken_at, max_price, migrated) VALUES ('c9', '1h', 60, 60, 400e-9, 0)")
+    st.db.commit()
+    di = D.DevInfo(st, sol_usd=lambda: PX, pumpinfo=True, rpc=rpc, sleep=lambda s: None, get_user=get_user, now=lambda: t[0])
+    di.alert = sent.append
+    di.on_create("new", ["devA"], 999.0)       # all three: alert
+    di.on_create("x2", ["devA2"], 999.0)       # money but ATH $5K and 2,000 followers: none
+    di.on_create("x3", ["devB"], 999.0)        # money + followers, no past coin: none
+    di.on_create("x4", ["devC"], 999.0)        # followers + ATH $40K, $100 wallet: none
+    for _ in range(10):
+        di.work()
+    assert len(sent) == 1 and "DEV MẠNH" in sent[0] and "pump.fun/coin/new" in sent[0]
+    assert "5,000" in sent[0] and "150.0 SOL" in sent[0] and "$15,000" in sent[0] and "$30,000" in sent[0] and "A2" in sent[0]
+    assert di.stat["alerts"] == 1 and di.alerts[0]["mint"] == "new" and di.stat["alert_cands"] == 1
+    for _ in range(3):
+        di.work()
+    assert len(sent) == 1                                                  # once per coin
+
+
+def test_strong_dev_alert_any_mode(tmp_path, monkeypatch):
+    monkeypatch.setattr(D, "ALERT_MODE", "any")
+    sent = []
+    di = D.DevInfo(store(tmp_path), sol_usd=lambda: PX, pumpinfo=None, sleep=lambda s: None,
+                   rpc=lambda m, p: {"value": [{"lamports": int(200e9)} for _ in p[0]]}, now=lambda: 1000.0)
+    di.alert = sent.append
+    di.on_create("zz", ["devZ"], 999.0)                                     # only rich: enough in "any" mode
+    di.work()
+    assert len(sent) == 1 and "$20,000" in sent[0]
+
+
+def test_status_lists_the_dev_alerts_for_the_page(tmp_path):
+    from insiders import site as S
+    di = D.DevInfo(store(tmp_path), sol_usd=lambda: PX)
+    di.alerts = [{"mint": "new", "symbol": "NEW", "t": 1.0, "followers": 5000, "sol": 150, "usd": 15000, "ath": 30000}]
+    eng = type("E", (), {"devinfo": di, "s": None, "metrics": lambda self: {}})()
+    code, d = S.nc_get((eng, None), None, "/api/nc/status", "")
+    assert code == 200 and d["dev_alerts"][0]["mint"] == "new"
+    assert d["dev_alert_rule"] == {"followers": D.ALERT_FOLLOWERS, "usd": D.ALERT_USD, "ath": D.ALERT_ATH_USD, "mode": D.ALERT_MODE}

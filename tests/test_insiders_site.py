@@ -60,6 +60,7 @@ def test_page_and_assets_are_served(server):
     st, live = call(base + "/")                                          # the main page: New Coins LIVE
     assert st == 200 and "New Coins LIVE" in live and "/live/live.js?v=" in live and "__V__" not in live
     assert call(base + "/live/live.js")[0] == 200 and call(base + "/live/live.css")[0] == 200
+    assert call(base + "/live/sw.js")[0] == 200                            # phone notifications (service worker)
     st, html = call(base + "/dashboard/")                                # the earlier dashboard: secondary menu
     assert st == 200 and "INSIDERS" in html and "PAPER MODE" in html and "__V__" not in html
     v = html.split("/app.js?v=")[1].split('"')[0]

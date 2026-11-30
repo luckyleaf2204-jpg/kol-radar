@@ -12,6 +12,7 @@ dev's pump.fun followers, and what the dev holds now.
 Our history starts when the stream started (a few days), and most devs use a fresh wallet per coin."""
 from __future__ import annotations
 
+import os
 import threading
 import time
 
@@ -27,6 +28,15 @@ SOL_TTL_S = 600.0
 BIG_SOL = 10.0                        # paper plan DB: a dev wallet holds at least this at the coin's birth (top ~4 %)
 FOLLOW_MIN = 1000                     # paper plan DF: a dev wallet's pump.fun profile has at least this many followers
 BORN_MAX_AGE_S = 90.0                 # a new coin's dev wallets are checked within this time, else given up (counted)
+# Telegram "dev mạnh" alert (owner 2026-11-30): a new coin whose dev has > ALERT_FOLLOWERS pump.fun followers, a wallet
+# worth > ALERT_USD (SOL at birth x SOL/USD) and a past coin with ATH > ALERT_ATH_USD. ALERT_MODE all = every condition
+# (default), any = one is enough. A dev passing the cheap checks (SOL, history) gets its profile fetched first and is
+# kept ALERT_MAX_AGE_S instead of BORN_MAX_AGE_S, so the slow pump.fun API does not make it miss.
+ALERT_FOLLOWERS = int(os.environ.get("DEV_ALERT_FOLLOWERS") or 3000)
+ALERT_USD = float(os.environ.get("DEV_ALERT_USD") or 10_000)
+ALERT_ATH_USD = float(os.environ.get("DEV_ALERT_ATH") or 20_000)
+ALERT_MODE = (os.environ.get("DEV_ALERT_MODE") or "all").lower()
+ALERT_MAX_AGE_S = 600.0
 MAX_CREATORS = 400
 RECENT = 30
 
@@ -50,11 +60,14 @@ class DevInfo:
         self.fetch_lock = threading.Lock()                    # one refresh at a time: other page requests use what is known
         self.born: list[dict] = []                            # new coins whose dev wallets are being checked (plans DB / DF)
         self.on_hit = None                                    # callback(kind "DB" | "DF", mint, why, t_create)
+        self.alert = None                                     # callback(text): Telegram "dev mạnh" (see ALERT_*)
+        self.alerts: list[dict] = []                          # the last 50 alerts, newest first (healthz)
         self.prof: dict[str, tuple[float, dict | None]] = {}
         self.sol: dict[str, tuple[float, float | None]] = {}
         self.lock = threading.Lock()
         self.stat = {"profiles": 0, "profile_errors": 0, "profile_error": None, "sol_calls": 0, "sol_errors": 0, "queue": 0,
-                     "born": 0, "born_sol_checked": 0, "born_prof_checked": 0, "born_prof_missed": 0, "hits_db": 0, "hits_df": 0}
+                     "born": 0, "born_sol_checked": 0, "born_prof_checked": 0, "born_prof_missed": 0, "hits_db": 0, "hits_df": 0,
+                     "alert_cands": 0, "alerts": 0, "alert_errors": 0, "alert_missed": 0}
 
     # ------------------------------------------------------------------ coins and ATH (our data)
     def raw(self, creators) -> dict[str, list[dict]]:
@@ -185,6 +198,73 @@ class DevInfo:
             return False
         return {"username": d.get("username"), "followers": d.get("followers"), "x": d.get("x_username")}
 
+    def _dev_check(self, b: dict) -> None:
+        """The 'dev mạnh' alert for one new coin, over its dev wallets together (creator and signer = one dev): best
+        followers, richest wallet in USD, best past ATH (this coin excluded). Sent once; unknown followers wait."""
+        if b.get("alerted") or b["sol"] is None:
+            return
+        px = self.sol_usd()
+        if "ath" not in b:                                      # history once per coin (cached reads, read-only)
+            try:
+                raw = self.raw(b["ws"])
+                best = [self.summary(raw.get(w, []), px, {b["mint"]}) for w in b["ws"]]
+                top = max(best, key=lambda s: s.get("ath_best_usd") or 0, default={})
+                b["ath"], b["ath_sym"] = top.get("ath_best_usd"), top.get("ath_best_symbol")
+                b["n_coins"], b["n_wins"] = sum(s["coins"] for s in best), sum(s["wins"] for s in best)
+            except Exception:
+                b["ath"], b["ath_sym"], b["n_coins"], b["n_wins"] = None, None, 0, 0
+        sol = max((v for v in b["sol"].values() if v is not None), default=0.0)
+        usd = sol * px if px else None
+        rich = usd is not None and usd > ALERT_USD
+        hist = (b["ath"] or 0) > ALERT_ATH_USD
+        profs = [self.prof[w][1] for w in b["ws"] if w in self.prof]
+        fol = max(((u or {}).get("followers") or 0 for u in profs), default=None)
+        user = next(((u or {}).get("username") for u in profs if u and (u.get("followers") or 0) == fol), None)
+        known = len(profs) == len(b["ws"])
+        famous = fol is not None and fol > ALERT_FOLLOWERS
+        if ALERT_MODE == "any":
+            ok = rich or hist or famous
+        else:
+            if not (rich and hist):
+                return
+            if not b.get("cand"):
+                b["cand"] = True                                # profile fetched first, kept longer
+                self.stat["alert_cands"] += 1
+            if not famous and not known:
+                return                                          # followers not known yet
+            ok = famous
+        if not ok:
+            return
+        b["alerted"] = True
+        sym = self._symbol(b["mint"])
+        fol_line = (f"Followers pump.fun: {fol:,}" + (f" ({user})" if user else "")) if fol is not None else "Followers: chưa rõ"
+        if b.get("ath"):
+            ath_line = f"Coin cũ ATH cao nhất: ${b['ath']:,.0f}" + (f" ({b['ath_sym']})" if b.get("ath_sym") else "")
+            ath_line += f" · {b['n_wins']}/{b['n_coins']} coin ≥ ${DEV_WIN_USD:,.0f}"
+        else:
+            ath_line = "Coin cũ: chưa thấy"
+        lines = [f"🔔 <b>DEV MẠNH</b> {sym} · https://pump.fun/coin/{b['mint']}", fol_line,
+                 f"Ví dev: {sol:,.1f} SOL" + (f" ≈ ${usd:,.0f}" if usd is not None else ""), ath_line,
+                 f"Dev: {b['ws'][0]}" + (f" · ví bấm tạo {b['ws'][1]}" if len(b["ws"]) > 1 else ""),
+                 f"Biết sau {self.now() - b['t']:.0f}s kể từ lúc tạo. Chỉ là cảnh báo, không phải lời khuyên mua."]
+        self.alerts.insert(0, {"mint": b["mint"], "symbol": sym, "t": self.now(), "followers": fol, "sol": sol,
+                               "usd": round(usd, 0) if usd is not None else None, "ath": b.get("ath")})
+        del self.alerts[50:]
+        self.stat["alerts"] += 1
+        if self.alert is not None:
+            try:
+                self.alert("\n".join(lines))
+            except Exception as e:
+                self.stat["alert_errors"] += 1
+                self.stat["alert_error"] = type(e).__name__
+
+    def _symbol(self, mint: str) -> str:
+        try:
+            r = _rq(self.s)("SELECT symbol FROM nc_coin WHERE mint=?", (mint,))
+            return (r[0]["symbol"] if r else None) or mint[:6]
+        except Exception:
+            return mint[:6]
+
     def on_create(self, mint: str, wallets, t_create: float) -> None:
         """A new coin: its dev wallets (creator, and the signer when another) get a FRESH balance and their pump.fun
         profile checked first; a hit calls on_hit (paper plans DB / DF)."""
@@ -246,12 +326,25 @@ class DevInfo:
             if len(known) == len(b["ws"]):
                 b["prof_done"] = True
                 self.stat["born_prof_checked"] += 1
+        for b in live:                                        # the "dev mạnh" alert (needs SOL; waits for followers)
+            try:
+                self._dev_check(b)
+            except Exception as e:
+                self.stat["alert_errors"] += 1
+                self.stat["alert_error"] = type(e).__name__
         return n
 
     def _next_profile(self):
         """The wallet whose profile is fetched next: a new coin's dev (newest first, still in its window), else the page's."""
         now = self.now()
         with self.lock:
+            for b in reversed(self.born):                       # alert candidates first (rich + good history)
+                if not b.get("cand") or b.get("alerted"):
+                    continue
+                for w in b["ws"]:
+                    p = self.prof.get(w)
+                    if not p or now >= p[0]:
+                        return w
             for b in reversed(self.born):
                 if b["prof_done"] or now - b["asked"] > BORN_MAX_AGE_S - 1:
                     continue
@@ -296,9 +389,13 @@ class DevInfo:
             n += 1
         with self.lock:                                         # coins given up: followers not known in time
             now = self.now()
-            gone = [b for b in self.born if now - b["asked"] > BORN_MAX_AGE_S]
+            def keep(b):
+                life = ALERT_MAX_AGE_S if b.get("cand") and not b.get("alerted") else BORN_MAX_AGE_S
+                return now - b["asked"] <= life
+            gone = [b for b in self.born if not keep(b)]
             self.stat["born_prof_missed"] += sum(1 for b in gone if not b["prof_done"])
-            self.born = [b for b in self.born if now - b["asked"] <= BORN_MAX_AGE_S]
+            self.stat["alert_missed"] += sum(1 for b in gone if b.get("cand") and not b.get("alerted"))
+            self.born = [b for b in self.born if keep(b)]
             for d in (self.prof, self.sol):
                 if len(d) > 50000:
                     for k in sorted(d, key=lambda k: d[k][0])[:10000]:

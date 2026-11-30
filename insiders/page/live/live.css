@@ -233,3 +233,8 @@ input[type=search] { width: 100%; }
 .pg .k { font: 600 9px var(--mono); color: var(--dim); letter-spacing: .06em; } .pg .why { font: 400 11px var(--sans); }
 .pr2 { margin-top: 6px; font-size: 13px; }
 @media (max-width: 760px) { .pg { grid-template-columns: repeat(2, 1fr); } }
+
+.devalerts { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 0 0 10px; padding: 10px 12px;
+  border: 1px solid var(--amber); border-radius: 10px; background: var(--bg2); }
+.devalerts a { color: var(--tx); text-decoration: none; border-bottom: 1px dotted var(--amber); }
+#notifbtn { width: 100%; margin-top: 6px; }
