@@ -450,7 +450,8 @@ def esm_get(store, path: str, raw: str, svc=None) -> tuple[int, object]:
 
 def _dev_alert_rule() -> dict:
     from insiders import devinfo as D
-    return {"followers": D.ALERT_FOLLOWERS, "usd": D.ALERT_USD, "ath": D.ALERT_ATH_USD, "mode": D.ALERT_MODE}
+    return {"followers": D.ALERT_FOLLOWERS, "usd": D.ALERT_USD, "ath": D.ALERT_ATH_USD, "mode": D.ALERT_MODE,
+            "streak_n": D.ALERT_STREAK_N, "streak_usd": D.ALERT_STREAK_USD}
 
 
 def nc_get(nc, store, path: str, raw: str) -> tuple[int, object]:

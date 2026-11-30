@@ -319,7 +319,7 @@ function devAlerts(list, rule) {
   const recent = list.filter((a) => t - a.t < 7200);
   box.hidden = !recent.length;
   const r = rule || {};
-  box.innerHTML = recent.length ? `<b>🔔 DEV MẠNH</b> <span class="why" style="display:inline">(followers > ${fmt(r.followers, 0)}, ví > $${fmt(r.usd, 0)}, coin cũ ATH > $${fmt(r.ath, 0)}${r.mode === "any" ? ", chỉ cần 1 điều kiện" : ""})</span>` +
+  box.innerHTML = recent.length ? `<b>🔔 DEV MẠNH</b> <span class="why" style="display:inline">(followers > ${fmt(r.followers, 0)}, ví > $${fmt(r.usd, 0)}, coin cũ ATH > $${fmt(r.ath, 0)}${r.streak_n ? `, bỏ dev có ${r.streak_n} coin gần nhất đều < $${fmt(r.streak_usd, 0)}` : ""}${r.mode === "any" ? ", chỉ cần 1 điều kiện" : ""})</span>` +
     recent.slice(0, 5).map((a) => `<a href="#" data-open="${esc(a.mint)}"><b>${esc(a.symbol)}</b> · ${fmt(a.followers, 0)} follower · ví ${a.usd ? "$" + fmt(a.usd, 0) : fmt(a.sol, 1) + " SOL"} · ATH cũ ${a.ath ? "$" + fmt(a.ath, 0) : "–"} · ${age(t - a.t)} trước</a>`).join("") : "";
   $$("#devalerts a[data-open]").forEach((x) => { x.onclick = (e) => { e.preventDefault(); openCoin(x.dataset.open); }; });
   for (const a of list) {

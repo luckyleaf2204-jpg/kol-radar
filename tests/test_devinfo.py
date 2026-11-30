@@ -224,4 +224,31 @@ def test_status_lists_the_dev_alerts_for_the_page(tmp_path):
     eng = type("E", (), {"devinfo": di, "s": None, "metrics": lambda self: {}})()
     code, d = S.nc_get((eng, None), None, "/api/nc/status", "")
     assert code == 200 and d["dev_alerts"][0]["mint"] == "new"
-    assert d["dev_alert_rule"] == {"followers": D.ALERT_FOLLOWERS, "usd": D.ALERT_USD, "ath": D.ALERT_ATH_USD, "mode": D.ALERT_MODE}
+    assert d["dev_alert_rule"] == {"followers": D.ALERT_FOLLOWERS, "usd": D.ALERT_USD, "ath": D.ALERT_ATH_USD, "mode": D.ALERT_MODE,
+                                   "streak_n": D.ALERT_STREAK_N, "streak_usd": D.ALERT_STREAK_USD}
+
+
+def test_strong_dev_alert_skips_a_dev_whose_last_3_coins_stayed_under_20k(tmp_path):
+    """Owner 2026-11-30: a dev whose last 3 coins in a row never passed MC $20K is not alerted; wallet only > $5K."""
+    assert D.ALERT_USD == 5_000 and D.ALERT_STREAK_N == 3 and D.ALERT_STREAK_USD == 20_000
+    sent = []
+    st = store(tmp_path)
+    #            dev    old $50K win, then three coins         (price x 1e9 supply x $100)
+    for dev, last in (("devF", (50e-9, 80e-9, 30e-9)), ("devG", (50e-9, 250e-9, 30e-9))):
+        for i, mx in enumerate((500e-9,) + last):
+            m = f"{dev}{i}"
+            st.db.execute("INSERT INTO nc_coin (mint, symbol, creator, t_create, price, signals) VALUES (?,?,?,?,?,'[]')",
+                          (m, m.upper(), dev, 10 + i, mx / 2))
+            st.db.execute("INSERT INTO nc_obs (mint, horizon, t, taken_at, max_price, migrated) VALUES (?, '1h', ?, ?, ?, 0)",
+                          (m, 3600 + i, 3600 + i, mx))
+    st.db.commit()
+    di = D.DevInfo(st, sol_usd=lambda: PX, pumpinfo=True, sleep=lambda s: None, now=lambda: 1000.0,
+                   rpc=lambda m, p: {"value": [{"lamports": int(60e9)} for _ in p[0]]},           # 60 SOL = $6K
+                   get_user=lambda url: {"username": "u", "followers": 5000})
+    di.alert = sent.append
+    di.on_create("nf", ["devF"], 999.0)        # last three $5K / $8K / $3K: skipped
+    di.on_create("ng", ["devG"], 999.0)        # last three $5K / $25K / $3K: alerted
+    for _ in range(10):
+        di.work()
+    assert len(sent) == 1 and "pump.fun/coin/ng" in sent[0] and "$6,000" in sent[0]
+    assert di.stat["alert_skip_streak"] == 1

@@ -33,7 +33,10 @@ BORN_MAX_AGE_S = 90.0                 # a new coin's dev wallets are checked wit
 # (default), any = one is enough. A dev passing the cheap checks (SOL, history) gets its profile fetched first and is
 # kept ALERT_MAX_AGE_S instead of BORN_MAX_AGE_S, so the slow pump.fun API does not make it miss.
 ALERT_FOLLOWERS = int(os.environ.get("DEV_ALERT_FOLLOWERS") or 3000)
-ALERT_USD = float(os.environ.get("DEV_ALERT_USD") or 10_000)
+ALERT_USD = float(os.environ.get("DEV_ALERT_USD") or 5_000)          # owner 2026-11-30: $10K -> $5K
+# owner 2026-11-30: no alert when the dev's last ALERT_STREAK_N coins (this one excluded) all stayed under ALERT_STREAK_USD
+ALERT_STREAK_N = int(os.environ.get("DEV_ALERT_STREAK_N") or 3)
+ALERT_STREAK_USD = float(os.environ.get("DEV_ALERT_STREAK_USD") or 20_000)
 ALERT_ATH_USD = float(os.environ.get("DEV_ALERT_ATH") or 20_000)
 ALERT_MODE = (os.environ.get("DEV_ALERT_MODE") or "all").lower()
 ALERT_MAX_AGE_S = 600.0
@@ -67,7 +70,7 @@ class DevInfo:
         self.lock = threading.Lock()
         self.stat = {"profiles": 0, "profile_errors": 0, "profile_error": None, "sol_calls": 0, "sol_errors": 0, "queue": 0,
                      "born": 0, "born_sol_checked": 0, "born_prof_checked": 0, "born_prof_missed": 0, "hits_db": 0, "hits_df": 0,
-                     "alert_cands": 0, "alerts": 0, "alert_errors": 0, "alert_missed": 0}
+                     "alert_cands": 0, "alerts": 0, "alert_errors": 0, "alert_missed": 0, "alert_skip_streak": 0}
 
     # ------------------------------------------------------------------ coins and ATH (our data)
     def raw(self, creators) -> dict[str, list[dict]]:
@@ -211,8 +214,20 @@ class DevInfo:
                 top = max(best, key=lambda s: s.get("ath_best_usd") or 0, default={})
                 b["ath"], b["ath_sym"] = top.get("ath_best_usd"), top.get("ath_best_symbol")
                 b["n_coins"], b["n_wins"] = sum(s["coins"] for s in best), sum(s["wins"] for s in best)
+                seen, last = set(), []                          # newest coins over all dev wallets
+                for x in sorted((x for s in best for x in s["recent"]), key=lambda x: -(x["t_create"] or 0)):
+                    if x["mint"] not in seen:
+                        seen.add(x["mint"])
+                        last.append(x["ath_usd"])
+                last = last[:ALERT_STREAK_N]
+                b["flop_streak"] = bool(px) and ALERT_STREAK_N > 0 and len(last) == ALERT_STREAK_N and                     all((a or 0) < ALERT_STREAK_USD for a in last)
             except Exception:
-                b["ath"], b["ath_sym"], b["n_coins"], b["n_wins"] = None, None, 0, 0
+                b["ath"], b["ath_sym"], b["n_coins"], b["n_wins"], b["flop_streak"] = None, None, 0, 0, False
+        if b.get("flop_streak"):                                # last 3 coins all under $20K: not worth a ring
+            if not b.get("flop_counted"):
+                b["flop_counted"] = True
+                self.stat["alert_skip_streak"] += 1
+            return
         sol = max((v for v in b["sol"].values() if v is not None), default=0.0)
         usd = sol * px if px else None
         rich = usd is not None and usd > ALERT_USD
