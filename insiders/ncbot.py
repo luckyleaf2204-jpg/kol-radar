@@ -553,6 +553,7 @@ class PaperBot:
         self.xcheck = XCheck()                                  # DD: metadata / X account (side thread, started in site.py)
         self.book = None                                        # the engine's SmartBook (DD re-checks the gates)
         self.fund = FundCheck()                                 # X / S: funders of the top buyers (side thread, site.py)
+        self.on_copy = None                                     # (label, wallet, mint, symbol, text): a copy opened (Telegram)
         for p in store.q("SELECT * FROM nc_paper WHERE status IN ('wait', 'pending', 'open')"):
             if p["cfg"] in XA.PLANS:                             # split allocation: its legs so far
                 legs = store.q("SELECT n, price, cap_sol FROM nc_leg WHERE pos_id=? ORDER BY n", (p["id"],))
@@ -646,6 +647,10 @@ class PaperBot:
             if plan == "CP0" and vsol and vtok:                  # no delay: the curve right after the wallet's buy
                 tok = tokens_for(size, vsol, vtok)
                 self._set(db, p, status="open", entry_t=t, tokens=tok, entry_price=P.price_sol(vsol, vtok), peak=1.0, last_t=t)
+            if plan == "CP":
+                mc = P.price_sol(vsol, vtok) * P.SUPPLY * px if px and vsol and vtok else None
+                self._copy_note(label, wallet, c.mint, c.row.get("symbol"),
+                                f"mua {sol:.2f} SOL trên pump.fun ở giây {t - c.t0:.0f} của coin" + (f" · MC ${mc / 1000:,.1f}K" if mc else ""), sol)
 
     def open_copy_ext(self, db, mint: str, wallet: str, label: str, info: dict, usd: float | None, now: float) -> None:
         """CP off the curve (insiders.copytrade scan): the wallet bought on a DEX; a $ buy at the Jupiter price when it is
@@ -675,6 +680,16 @@ class PaperBot:
              "copy_wallet": wallet, "copy_t": now, "note": why, "entry_t": now, "tokens": tok, "entry_price": px, "last_t": now}
         self.pos.setdefault(mint, []).append(p)
         self.px[mint] = (px, time.time())
+        self._copy_note(label, wallet, mint, info.get("symbol"), f"mua ${usd or 0:,.0f} trên sàn · MC ${(mc or 0) / 1000:,.1f}K",
+                        (usd or 0) / sol)
+
+    def _copy_note(self, label, wallet, mint, symbol, text, sol: float) -> None:
+        if self.on_copy is None:
+            return
+        try:
+            self.on_copy(label, wallet, mint, symbol, text, sol)
+        except Exception as e:                                   # a note never stops the bot
+            self.stat["copy_note_error"] = type(e).__name__
 
     def open_xs(self, db, c, plans, now: float, note: str, buys: list) -> None:
         """Plans X / S (and XS / XSF on the same signal): the rules passed; ONE funding check of the top buyers runs

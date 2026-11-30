@@ -240,3 +240,21 @@ def test_a_buy_during_a_restart_is_seen_from_the_saved_token_list(tmp_path):
     cw2.info = cw.info
     assert cw2.stat["base_loaded"] == 1
     assert cw2.scan_once() == 1
+
+
+def test_winner_wallet_copy_sends_one_telegram_line(tmp_path):
+    """Owner 2026-11-30: the 5 winner wallets (early buyers of many pump.fun coins that reached $5M) are copied on paper
+    and a big buy (>= WIN_ALERT_MIN_SOL) goes to Telegram; small buys and other copied wallets (cupsey) do not."""
+    from insiders import site as S
+    assert sum(1 for v in CT.DEFAULT_WALLETS.values() if v.startswith(CT.WIN_LABEL)) == 5 and CT.WIN_ALERT_MIN_SOL == 1.5
+    st, e = setup(tmp_path)
+    e.copy_wallets = {GURU: CT.WIN_LABEL + " test", W[0]: "guru"}
+    sent = []
+    e.bot.on_copy = S.win_alert(sent.append, CT.WIN_LABEL, CT.WIN_ALERT_MIN_SOL)
+    e.put("buy", 102, logs(trade(GURU, 2.0, 1000, ts=T0 + 10, vsol=32_000_000_000, vtok=1_006_000_000_000_000)), T0 + 11)
+    e.put("b2", 103, logs(trade(W[0], 2.0, 1000, ts=T0 + 12, vsol=34_000_000_000, vtok=950_000_000_000_000)), T0 + 13)
+    e.step(drain(e))
+    assert len(sent) == 1 and CT.WIN_LABEL in sent[0] and MINT in sent[0] and "2.00 SOL" in sent[0]
+    small = []
+    S.win_alert(small.append, CT.WIN_LABEL, CT.WIN_ALERT_MIN_SOL)(CT.WIN_LABEL + " x", GURU, MINT, "FOX", "mua 0.50 SOL", 0.5)
+    assert not small                                             # copied on paper, no Telegram

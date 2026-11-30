@@ -33,7 +33,18 @@ BASE_MAX_AGE_S = 3600.0               # a saved token list younger than this is 
 TOKEN_PROGRAMS = ("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb")
 SKIP_MINTS = {"So11111111111111111111111111111111111111112", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
               "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"}   # WSOL / USDC / USDT: the money side of a swap
-DEFAULT_WALLETS = {"6DQAGJT7VZPVBsuG4kn3AvpyHCEi7B2RFFvMZdbqQqqP": "cupsey"}   # given by the owner 2026-11-29
+DEFAULT_WALLETS = {"6DQAGJT7VZPVBsuG4kn3AvpyHCEi7B2RFFvMZdbqQqqP": "cupsey",   # given by the owner 2026-11-29
+                   # owner 2026-11-30: early buyers (first 60 min) of many pump.fun winners (ATH >= $5M, 90 days;
+                   # research/seven_coins/winners_overlap.py, D:\kol_radar_data\xgroup\winners). Copied on paper + a
+                   # Telegram note for big buys (WIN_LABEL, WIN_ALERT_MIN_SOL). SQHK / 3vKC / 4RMb buy 100-190 coins
+                   # per 12 h with 16-18 % graduating; omego (12 winners) and 64hP (7) were quiet lately.
+                   "SQHK48QT8SY1vYN44iXji7wQ6CJek8AjfX6mBp47TZq": "VÍ THẮNG SQHK",
+                   "3vKC1m1CgNL3AU27NTYZ93zfpPeFV9JSAV9k9oMuD4HW": "VÍ THẮNG 3vKC",
+                   "4RMb8vyjiFXZ6WGrggNkVt721Ybd1FLKsTA35Hic2tvb": "VÍ THẮNG 4RMb",
+                   "omegoMAe1AMY5MFKQQr3JwXVy8F4eCvmBAfcpo8XAfq": "VÍ THẮNG omego",
+                   "64hP97Bwr5PubotcTeGgfhkFrGiLVVxT2kVo9M9b4AEz": "VÍ THẮNG 64hP"}
+WIN_LABEL = "VÍ THẮNG"                # copied wallets whose buys also go to Telegram (site.py)
+WIN_ALERT_MIN_SOL = float(os.environ.get("WIN_ALERT_MIN_SOL") or 1.5)   # smaller buys: paper copy only, no Telegram
 
 
 def wallets() -> dict[str, str]:
