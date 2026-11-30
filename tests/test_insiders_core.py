@@ -407,7 +407,8 @@ def test_family_tree_one_direction_ancestors_and_pruning(monkeypatch):
     assert {c["a"] for c in t["c"]} == {"fa", "fb"} and t["c"][0]["c"][0]["coins"]
 
 
-def test_alerts_are_pushed_by_level_and_capped(tmp_path):
+def test_alerts_are_pushed_by_level_and_capped(tmp_path, monkeypatch):
+    monkeypatch.setattr(WT, "NOTIFY_KINDS", {"ALL"})                      # every kind (owner default: CREATE only)
     sent = []
     w = WT.Watcher({"tokens": [], "tickers": {NEWMINT: "NEW"}}, tmp_path / "w.json", rpc=lambda m, p: [],
                    notify=lambda txt: sent.append(txt) or True, notify_levels=("strong", "high"))
@@ -419,6 +420,34 @@ def test_alerts_are_pushed_by_level_and_capped(tmp_path):
     w._send([{"level": "high", "kind": "CREATE", "mint": NEWMINT, "wallet": WALLET, "sig": str(i)} for i in range(20)])
     assert len(sent) == 16 and "5 cảnh báo khác" in sent[-1] and w.status()["notified"] == 1 + 15
     assert w.status()["telegram"] is True
+
+
+def test_telegram_only_for_creates_and_rug_makers_are_dropped(tmp_path):
+    """Owner 2026-11-30: no Telegram for SOL moves / buys / sells, only when a followed wallet creates a coin; a wallet
+    whose past coins were mostly create-and-rug (dev sold, <= 15 buyers) is dropped from the list, its create unsent."""
+    import sqlite3
+    assert WT.NOTIFY_KINDS == {"CREATE"}
+    dbp = tmp_path / "t.db"
+    db = sqlite3.connect(dbp)
+    db.execute("CREATE TABLE nc_coin (mint TEXT, creator TEXT, t_create REAL, buyers INT, dev_sold INT)")
+    db.execute("CREATE TABLE nc_signer (mint TEXT PRIMARY KEY, signer TEXT)")
+    db.executemany("INSERT INTO nc_coin VALUES (?,?,?,?,?)", [("r1", "RUGGER", 1, 9, 1), ("r2", "RUGGER", 2, 10, 1),
+                                                              ("r3", "RUGGER", 3, 80, 0), ("g1", "GOOD", 1, 200, 1),
+                                                              ("g2", "GOOD", 2, 120, 0)])
+    db.commit()
+    db.close()
+    sent = []
+    w = WT.Watcher({"tokens": [], "tickers": {}}, tmp_path / "w.json", rpc=lambda m, p: [],
+                   notify=lambda txt: sent.append(txt) or True, notify_levels=("vip", "vipstrong"))
+    w.rug_dev = WT.rug_dev_check(dbp)
+    w._send([{"level": "vip", "kind": k, "mint": NEWMINT, "wallet": WALLET, "sig": k, "sol": 9.0}
+             for k in ("SOL_IN", "FUND", "SEND", "BUY", "SELL")] + [{"level": "vipstrong", "kind": "GROUPBUY",
+                                                                     "mint": NEWMINT, "wallet": WALLET, "sig": "g"}])
+    assert not sent
+    w._send([{"level": "vip", "kind": "CREATE", "mint": "n1", "wallet": "GOOD", "sig": "c1"},
+             {"level": "vip", "kind": "CREATE", "mint": "n2", "wallet": "RUGGER", "sig": "c2"}])
+    assert len(sent) == 1 and "n1" in sent[0]
+    assert set(w.state["vip"]["rug_devs"]) == {"RUGGER"} and "2/3" in w.state["vip"]["rug_devs"]["RUGGER"]["why"]
 
 
 def test_no_notifier_without_telegram_env(tmp_path, monkeypatch):
@@ -614,7 +643,8 @@ def test_vip_list_is_holders_plus_personal_successors(tmp_path):
     assert WALLET in w.base and w.base[WALLET].startswith("special:")             # also polled as a fallback
 
 
-def test_vip_pushes_every_trade_or_transfer_of_at_least_min_sol_and_adopts_new_wallets(tmp_path):
+def test_vip_pushes_every_trade_or_transfer_of_at_least_min_sol_and_adopts_new_wallets(tmp_path, monkeypatch):
+    monkeypatch.setattr(WT, "NOTIFY_KINDS", {"ALL"})                      # every kind (owner default: CREATE only)
     sol = 10 ** 9
     sent = []
     w, r = vip_watcher(tmp_path)

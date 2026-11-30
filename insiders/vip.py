@@ -236,7 +236,8 @@ class VipStream:
                      key=lambda x: -score(x[0]))[:LOW_BAL_SLOTS]
         kids = sorted(rich + low, key=lambda x: (not x[1].get("seed"), -score(x[0]), -(x[1].get("bal") or 0), -x[1]["since"]))
         kids = kids[:max(0, MAX_WALLETS - len(self.base))]
-        return {**self.base, **{a: self._why_kid(v) for a, v in kids}}
+        rug = self.state.get("rug_devs") or {}                  # owner 2026-11-30: create-and-rug makers are dropped
+        return {a: w for a, w in {**self.base, **{a: self._why_kid(v) for a, v in kids}}.items() if a not in rug}
 
     @staticmethod
     def _rich(v: dict) -> bool:

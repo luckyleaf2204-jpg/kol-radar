@@ -43,6 +43,13 @@ COIN_KEEP_S = 48 * 3600          # a coin that never qualified is forgotten afte
 MAX_COINS = 120
 B_SLICES = 15                    # tier B is checked 1/15 per poll: every wallet about every 30 minutes
 BOT_NEW_COINS = 4
+# owner 2026-11-30: Telegram only when a followed wallet CREATES a coin (no SOL moves, buys, sells, fundings);
+# WATCH_NOTIFY_KINDS=all restores every kind. A creator whose past coins were mostly rugs (dev sold, at most
+# RUG_MAX_BUYERS buyers) is dropped from the followed list (vip state "rug_devs") and its creates are not sent.
+NOTIFY_KINDS = {k.strip().upper() for k in (os.environ.get("WATCH_NOTIFY_KINDS") or "CREATE").split(",") if k.strip()}
+RUG_MAX_BUYERS = int(os.environ.get("RUG_MAX_BUYERS") or 15)
+RUG_MIN_COINS = int(os.environ.get("RUG_MIN_COINS") or 2)
+RUG_SHARE = float(os.environ.get("RUG_SHARE") or 0.6)
 BOT_COINS_24H = int(os.environ.get("INSIDER_BOT_COINS_24H") or 8)   # a listed wallet trading this many coins a day: a bot                # a wallet touching >= 4 different new coins in 24 h is a sniper bot: muted
 
 
@@ -743,10 +750,22 @@ class Watcher:
                 a["level"], a["n_wallets"] = "strong", n
 
     def _send(self, alerts: list[dict]) -> None:
-        """Push the new alerts of the chosen levels (strongest first, at most 15 per poll + a count)."""
+        """Push the new alerts of the chosen levels and kinds (strongest first, at most 15 per poll + a count). A CREATE
+        by a rug maker (rug_dev hook) drops that wallet from the list instead."""
+        rug, todo = getattr(self, "rug_dev", None), []
+        for a in alerts:
+            if a.get("kind") == "CREATE" and rug is not None and a.get("wallet"):
+                try:
+                    why = rug(a["wallet"], a.get("mint"))
+                except Exception:
+                    why = None
+                if why:
+                    self.drop_rug_dev(a["wallet"], why)
+                    continue
+            if a.get("level") in self.notify_levels and ("ALL" in NOTIFY_KINDS or a.get("kind") in NOTIFY_KINDS):
+                todo.append(a)
         if not self.notify:
             return
-        todo = [a for a in alerts if a.get("level") in self.notify_levels]
         order = {"vipstrong": -1, "vip": 0, "hold": 1, "strong": 2, "high": 3, "medium": 4, "watch": 5, "info": 6}
         todo.sort(key=lambda a: order.get(a.get("level"), 9))
         sent = 0
@@ -756,6 +775,12 @@ class Watcher:
             self.notify(f"… và {len(todo) - 15} cảnh báo khác trên dashboard")
         with self.lock:
             self.state["notified"] = self.state.get("notified", 0) + sent
+
+    def drop_rug_dev(self, wallet: str, why: str) -> None:
+        with self.lock:
+            v = self.state.setdefault("vip", {})
+            v.setdefault("rug_devs", {})[wallet] = {"why": why, "ts": self.now()}
+            self.state["rug_dropped"] = self.state.get("rug_dropped", 0) + 1
 
     def save(self) -> None:
         """Serialised under the lock; a dict changed by another thread mid-dump is simply dumped again."""
@@ -844,6 +869,26 @@ def alert_text(a: dict, tickers: dict | None = None) -> str:
     elif a.get("paper") == "no_route":
         lines.append("📄 Paper: Jupiter chưa có route mua coin này")
     return "\n".join(lines)
+
+
+def rug_dev_check(db_path):
+    """wallet, mint -> a reason when the wallet's past coins (as creator or signer, newest 20, this one excluded) were
+    mostly rugs: the dev sold and at most RUG_MAX_BUYERS wallets ever bought. Read-only, its own connection."""
+    import sqlite3
+
+    def check(wallet: str, mint: str | None):
+        db = sqlite3.connect(f"file:{Path(db_path).as_posix()}?mode=ro", uri=True, timeout=10)
+        try:
+            rows = db.execute("SELECT buyers, dev_sold FROM nc_coin WHERE mint != ? AND (creator = ? OR mint IN "
+                              "(SELECT mint FROM nc_signer WHERE signer = ?)) ORDER BY t_create DESC LIMIT 20",
+                              (mint or "", wallet, wallet)).fetchall()
+        finally:
+            db.close()
+        rugs = sum(1 for b, ds in rows if ds and (b or 0) <= RUG_MAX_BUYERS)
+        if len(rows) >= RUG_MIN_COINS and rugs >= RUG_MIN_COINS and rugs / len(rows) >= RUG_SHARE:
+            return f"{rugs}/{len(rows)} coin trước: tạo xong rút, ≤ {RUG_MAX_BUYERS} người mua"
+        return None
+    return check
 
 
 def telegram_sender(token: str, chat_id: str):

@@ -1177,6 +1177,9 @@ def serve(host: str = "127.0.0.1", port: int = 8780, watch: bool = True, svc: In
     if esm is not None:
         esm.worker = start_esm_worker(sdir) if started or os.environ.get("INSIDER_ESM") == "1" else None
         start_heartbeat(esm)
+    if getattr(svc, "watcher", None) is not None and (sdir / "insiders_track.db").exists():   # owner 2026-11-30
+        from insiders.watch import rug_dev_check
+        svc.watcher.rug_dev = rug_dev_check(sdir / "insiders_track.db")
     if nc is not None and (os.environ.get("WATCH_BALANCES") or "1") != "0":   # SOL of every watched wallet, 4 calls / 10 min
         import threading
         from insiders.portfolio import Balances
