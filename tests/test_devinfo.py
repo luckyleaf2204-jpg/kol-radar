@@ -225,12 +225,15 @@ def test_status_lists_the_dev_alerts_for_the_page(tmp_path):
     code, d = S.nc_get((eng, None), None, "/api/nc/status", "")
     assert code == 200 and d["dev_alerts"][0]["mint"] == "new"
     assert d["dev_alert_rule"] == {"followers": D.ALERT_FOLLOWERS, "usd": D.ALERT_USD, "ath": D.ALERT_ATH_USD, "mode": D.ALERT_MODE,
-                                   "streak_n": D.ALERT_STREAK_N, "streak_usd": D.ALERT_STREAK_USD}
+                                   "streak_n": D.ALERT_STREAK_N, "streak_usd": D.ALERT_STREAK_USD,
+                                   "max_coins": D.ALERT_MAX_COINS}
 
 
-def test_strong_dev_alert_skips_a_dev_whose_last_3_coins_stayed_under_20k(tmp_path):
+def test_strong_dev_alert_skips_a_dev_whose_last_3_coins_stayed_under_20k(tmp_path, monkeypatch, serial=False):
     """Owner 2026-11-30: a dev whose last 3 coins in a row never passed MC $20K is not alerted; wallet only > $5K."""
-    assert D.ALERT_USD == 5_000 and D.ALERT_STREAK_N == 3 and D.ALERT_STREAK_USD == 20_000
+    assert D.ALERT_USD == 5_000 and D.ALERT_STREAK_N == 3 and D.ALERT_STREAK_USD == 20_000 and D.ALERT_MAX_COINS == 20
+    if serial:
+        monkeypatch.setattr(D, "ALERT_MAX_COINS", 4)            # both devs have 4 past coins: serial makers
     sent = []
     st = store(tmp_path)
     #            dev    old $50K win, then three coins         (price x 1e9 supply x $100)
@@ -250,5 +253,13 @@ def test_strong_dev_alert_skips_a_dev_whose_last_3_coins_stayed_under_20k(tmp_pa
     di.on_create("ng", ["devG"], 999.0)        # last three $5K / $25K / $3K: alerted
     for _ in range(10):
         di.work()
+    if serial:
+        assert not sent and di.stat["alert_skip_serial"] == 2
+        return
     assert len(sent) == 1 and "pump.fun/coin/ng" in sent[0] and "$6,000" in sent[0]
-    assert di.stat["alert_skip_streak"] == 1
+    assert di.stat["alert_skip_streak"] == 1 and di.stat["alert_skip_serial"] == 0
+
+
+def test_strong_dev_alert_skips_a_serial_maker(tmp_path, monkeypatch):
+    """Owner 2026-11-30: a dev with ALERT_MAX_COINS+ past coins (200 launches, nearly all pump-and-dumps) is never alerted."""
+    test_strong_dev_alert_skips_a_dev_whose_last_3_coins_stayed_under_20k(tmp_path, monkeypatch, serial=True)

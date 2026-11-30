@@ -465,7 +465,7 @@ def win_alert(send, prefix: str, min_sol: float = 0.0, max_mc: float | None = No
 def _dev_alert_rule() -> dict:
     from insiders import devinfo as D
     return {"followers": D.ALERT_FOLLOWERS, "usd": D.ALERT_USD, "ath": D.ALERT_ATH_USD, "mode": D.ALERT_MODE,
-            "streak_n": D.ALERT_STREAK_N, "streak_usd": D.ALERT_STREAK_USD}
+            "streak_n": D.ALERT_STREAK_N, "streak_usd": D.ALERT_STREAK_USD, "max_coins": D.ALERT_MAX_COINS}
 
 
 def nc_get(nc, store, path: str, raw: str) -> tuple[int, object]:

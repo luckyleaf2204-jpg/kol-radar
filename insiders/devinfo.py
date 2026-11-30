@@ -37,6 +37,9 @@ ALERT_USD = float(os.environ.get("DEV_ALERT_USD") or 5_000)          # owner 202
 # owner 2026-11-30: no alert when the dev's last ALERT_STREAK_N coins (this one excluded) all stayed under ALERT_STREAK_USD
 ALERT_STREAK_N = int(os.environ.get("DEV_ALERT_STREAK_N") or 3)
 ALERT_STREAK_USD = float(os.environ.get("DEV_ALERT_STREAK_USD") or 20_000)
+# owner 2026-11-30: a serial maker (ALERT_MAX_COINS+ past coins over its dev wallets, e.g. 200 launches, nearly all
+# pump-and-dumps) is never alerted, whatever its wallet, followers or best ATH
+ALERT_MAX_COINS = int(os.environ.get("DEV_ALERT_MAX_COINS") or 20)
 ALERT_ATH_USD = float(os.environ.get("DEV_ALERT_ATH") or 20_000)
 ALERT_MODE = (os.environ.get("DEV_ALERT_MODE") or "all").lower()
 ALERT_MAX_AGE_S = 600.0
@@ -70,7 +73,7 @@ class DevInfo:
         self.lock = threading.Lock()
         self.stat = {"profiles": 0, "profile_errors": 0, "profile_error": None, "sol_calls": 0, "sol_errors": 0, "queue": 0,
                      "born": 0, "born_sol_checked": 0, "born_prof_checked": 0, "born_prof_missed": 0, "hits_db": 0, "hits_df": 0,
-                     "alert_cands": 0, "alerts": 0, "alert_errors": 0, "alert_missed": 0, "alert_skip_streak": 0}
+                     "alert_cands": 0, "alerts": 0, "alert_errors": 0, "alert_missed": 0, "alert_skip_streak": 0, "alert_skip_serial": 0}
 
     # ------------------------------------------------------------------ coins and ATH (our data)
     def raw(self, creators) -> dict[str, list[dict]]:
@@ -223,6 +226,11 @@ class DevInfo:
                 b["flop_streak"] = bool(px) and ALERT_STREAK_N > 0 and len(last) == ALERT_STREAK_N and                     all((a or 0) < ALERT_STREAK_USD for a in last)
             except Exception:
                 b["ath"], b["ath_sym"], b["n_coins"], b["n_wins"], b["flop_streak"] = None, None, 0, 0, False
+        if ALERT_MAX_COINS > 0 and (b.get("n_coins") or 0) >= ALERT_MAX_COINS:   # serial maker: a rug machine
+            if not b.get("serial_counted"):
+                b["serial_counted"] = True
+                self.stat["alert_skip_serial"] += 1
+            return
         if b.get("flop_streak"):                                # last 3 coins all under $20K: not worth a ring
             if not b.get("flop_counted"):
                 b["flop_counted"] = True
