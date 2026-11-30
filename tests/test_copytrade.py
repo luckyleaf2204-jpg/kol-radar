@@ -258,3 +258,9 @@ def test_winner_wallet_copy_sends_one_telegram_line(tmp_path):
     small = []
     S.win_alert(small.append, CT.WIN_LABEL, CT.WIN_ALERT_MIN_SOL)(CT.WIN_LABEL + " x", GURU, MINT, "FOX", "mua 0.50 SOL", 0.5)
     assert not small                                             # copied on paper, no Telegram
+    capped = []                                                  # owner 2026-11-30: only an early entry (MC <= $50K)
+    n = S.win_alert(capped.append, CT.WIN_LABEL, CT.WIN_ALERT_MIN_SOL, CT.WIN_ALERT_MAX_MC)
+    n(CT.WIN_LABEL + " x", GURU, MINT, "FOX", "mua 2 SOL", 2.0, 30_000)
+    n(CT.WIN_LABEL + " x", GURU, MINT, "FOX", "mua 2 SOL", 2.0, 120_000)
+    n(CT.WIN_LABEL + " x", GURU, MINT, "FOX", "mua 2 SOL", 2.0, None)
+    assert CT.WIN_ALERT_MAX_MC == 50_000 and len(capped) == 1

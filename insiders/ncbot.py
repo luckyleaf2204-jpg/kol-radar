@@ -650,7 +650,7 @@ class PaperBot:
             if plan == "CP":
                 mc = P.price_sol(vsol, vtok) * P.SUPPLY * px if px and vsol and vtok else None
                 self._copy_note(label, wallet, c.mint, c.row.get("symbol"),
-                                f"mua {sol:.2f} SOL trên pump.fun ở giây {t - c.t0:.0f} của coin" + (f" · MC ${mc / 1000:,.1f}K" if mc else ""), sol)
+                                f"mua {sol:.2f} SOL trên pump.fun ở giây {t - c.t0:.0f} của coin" + (f" · MC ${mc / 1000:,.1f}K" if mc else ""), sol, mc)
 
     def open_copy_ext(self, db, mint: str, wallet: str, label: str, info: dict, usd: float | None, now: float) -> None:
         """CP off the curve (insiders.copytrade scan): the wallet bought on a DEX; a $ buy at the Jupiter price when it is
@@ -681,13 +681,13 @@ class PaperBot:
         self.pos.setdefault(mint, []).append(p)
         self.px[mint] = (px, time.time())
         self._copy_note(label, wallet, mint, info.get("symbol"), f"mua ${usd or 0:,.0f} trên sàn · MC ${(mc or 0) / 1000:,.1f}K",
-                        (usd or 0) / sol)
+                        (usd or 0) / sol, mc)
 
-    def _copy_note(self, label, wallet, mint, symbol, text, sol: float) -> None:
+    def _copy_note(self, label, wallet, mint, symbol, text, sol: float, mc: float | None = None) -> None:
         if self.on_copy is None:
             return
         try:
-            self.on_copy(label, wallet, mint, symbol, text, sol)
+            self.on_copy(label, wallet, mint, symbol, text, sol, mc)
         except Exception as e:                                   # a note never stops the bot
             self.stat["copy_note_error"] = type(e).__name__
 

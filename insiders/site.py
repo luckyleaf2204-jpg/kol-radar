@@ -448,12 +448,14 @@ def esm_get(store, path: str, raw: str, svc=None) -> tuple[int, object]:
     return 404, {"error": "route"}
 
 
-def win_alert(send, prefix: str, min_sol: float = 0.0):
+def win_alert(send, prefix: str, min_sol: float = 0.0, max_mc: float | None = None):
     """A copied wallet labelled `prefix` (the owner's winner wallets) opened a paper copy with a buy >= min_sol (SOL,
     or its USD value in SOL off the curve): one Telegram line. Smaller buys are copied on paper only (these wallets
-    buy 100+ coins a day)."""
-    def note(label, wallet, mint, symbol, text, sol=None):
+    buy 100+ coins a day). Owner 2026-11-30: only an early entry (MC <= max_mc, USD) is sent; an unknown MC is not."""
+    def note(label, wallet, mint, symbol, text, sol=None, mc=None):
         if not str(label).startswith(prefix) or (sol or 0) < min_sol:
+            return
+        if max_mc is not None and (not mc or mc > max_mc):
             return
         send(f"🟢 <b>{label}</b> vừa mua {symbol or mint[:6]} · https://pump.fun/coin/{mint}\n{text}\n"
              f"Ví {wallet}: mua sớm nhiều coin từng lên ≥ $5M. Đang chép trên giấy (CP). Chỉ là cảnh báo, không phải lời khuyên mua.")
@@ -1207,9 +1209,9 @@ def serve(host: str = "127.0.0.1", port: int = 8780, watch: bool = True, svc: In
         eng.copywatch.on_buy = eng.copy_hit                     # a buy on any venue (token-list scan) -> paper CP
         tok, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
         if tok and chat and (os.environ.get("WIN_ALERT") or "1") != "0":    # owner 2026-11-30: winner wallets -> Telegram
-            from insiders.copytrade import WIN_ALERT_MIN_SOL, WIN_LABEL
+            from insiders.copytrade import WIN_ALERT_MAX_MC, WIN_ALERT_MIN_SOL, WIN_LABEL
             from insiders.watch import telegram_sender
-            eng.bot.on_copy = win_alert(telegram_sender(tok, chat), WIN_LABEL, WIN_ALERT_MIN_SOL)
+            eng.bot.on_copy = win_alert(telegram_sender(tok, chat), WIN_LABEL, WIN_ALERT_MIN_SOL, WIN_ALERT_MAX_MC)
         health["win_alert"] = eng.bot.on_copy is not None
         health["copy"] = eng.copywatch.stat
         threading.Thread(target=eng.copywatch.run_forever, args=(threading.Event(),), daemon=True, name="copywatch").start()
