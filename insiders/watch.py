@@ -47,6 +47,10 @@ BOT_NEW_COINS = 4
 # WATCH_NOTIFY_KINDS=all restores every kind. A creator whose past coins were mostly rugs (dev sold, at most
 # RUG_MAX_BUYERS buyers) is dropped from the followed list (vip state "rug_devs") and its creates are not sent.
 NOTIFY_KINDS = {k.strip().upper() for k in (os.environ.get("WATCH_NOTIFY_KINDS") or "CREATE").split(",") if k.strip()}
+# ...plus >= 2 group wallets buying the same coin when the coin is at most NEW_GROUP_MAX_AGE_S old (the group's own new
+# coin even when its maker wallet came through a swap service and is not followed)
+NOTIFY_NEW_KINDS = {k.strip().upper() for k in (os.environ.get("WATCH_NOTIFY_NEW") or "GROUPBUY,VIPSTRONG").split(",") if k.strip()}
+NEW_GROUP_MAX_AGE_S = float(os.environ.get("WATCH_NEW_GROUP_MAX_AGE_S") or 3600)
 RUG_MAX_BUYERS = int(os.environ.get("RUG_MAX_BUYERS") or 15)
 RUG_MIN_COINS = int(os.environ.get("RUG_MIN_COINS") or 2)
 RUG_SHARE = float(os.environ.get("RUG_SHARE") or 0.6)
@@ -762,7 +766,9 @@ class Watcher:
                 if why:
                     self.drop_rug_dev(a["wallet"], why)
                     continue
-            if a.get("level") in self.notify_levels and ("ALL" in NOTIFY_KINDS or a.get("kind") in NOTIFY_KINDS):
+            if a.get("level") not in self.notify_levels:
+                continue
+            if "ALL" in NOTIFY_KINDS or a.get("kind") in NOTIFY_KINDS or                     (a.get("kind") in NOTIFY_NEW_KINDS and self._young(a, NEW_GROUP_MAX_AGE_S)):
                 todo.append(a)
         if not self.notify:
             return
@@ -775,6 +781,18 @@ class Watcher:
             self.notify(f"… và {len(todo) - 15} cảnh báo khác trên dashboard")
         with self.lock:
             self.state["notified"] = self.state.get("notified", 0) + sent
+
+    def _young(self, a: dict, max_age_s: float) -> bool:
+        """The alert's coin was created at most max_age_s ago (unknown age: no)."""
+        if a.get("age_h") is not None:
+            return a["age_h"] * 3600 <= max_age_s
+        if not a.get("mint"):
+            return False
+        try:
+            ts = ((self.state.get("meta") or {}).get(a["mint"]) or {}).get("created_ts") or self._meta(a["mint"]).get("created_ts")
+        except Exception:
+            ts = None
+        return bool(ts) and self.now() - ts <= max_age_s
 
     def drop_rug_dev(self, wallet: str, why: str) -> None:
         with self.lock:

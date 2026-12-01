@@ -448,6 +448,11 @@ def test_telegram_only_for_creates_and_rug_makers_are_dropped(tmp_path):
              {"level": "vip", "kind": "CREATE", "mint": "n2", "wallet": "RUGGER", "sig": "c2"}])
     assert len(sent) == 1 and "n1" in sent[0]
     assert set(w.state["vip"]["rug_devs"]) == {"RUGGER"} and "2/3" in w.state["vip"]["rug_devs"]["RUGGER"]["why"]
+    sent.clear()                                                           # the group buys a coin: only a young one
+    w._send([{"level": "vipstrong", "kind": "GROUPBUY", "mint": "young", "wallet": WALLET, "sig": "g1", "age_h": 0.2},
+             {"level": "vipstrong", "kind": "GROUPBUY", "mint": "old", "wallet": WALLET, "sig": "g2", "age_h": 5.0},
+             {"level": "vipstrong", "kind": "VIPSTRONG", "mint": "unknown", "wallet": WALLET, "sig": "g3"}])
+    assert len(sent) == 1 and "young" in sent[0]
 
 
 def test_no_notifier_without_telegram_env(tmp_path, monkeypatch):
