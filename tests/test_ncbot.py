@@ -105,6 +105,40 @@ def test_scale_out_rides_past_graduation_on_the_price_feed_and_trails(tmp_path, 
     assert r["status"] == "closed" and r["reason"].startswith("trailing") and r["ratio"] > 5   # 0.5*3 + 0.25*12 + 0.25*11 (less fees)
 
 
+def test_a_plain_plan_is_sold_at_the_pools_first_price_after_graduation(tmp_path, monkeypatch):
+    now = [T0 + 5]
+    st, e, vs, vt = _strong(tmp_path, monkeypatch, now)
+    e.put("x2", 301, logs(trade(W[1], 0.2, 5_000_000, ts=T0 + 75, vsol=vs, vtok=vt)), T0 + 75)
+    e.step(drain(e))
+    bp = next(p for p in e.bot.pos[MINT] if p["cfg"] == "B")
+    usd_at_entry = bp["entry_price"] * 250
+    e.coins[MINT].migrated = True                                        # graduates: the last curve price is NOT the exit
+    now[0] = T0 + 100
+    e.step([])
+    assert bp["mode"] == "grad" and bp["status"] == "open" and MINT in e.bot.ext_mints()
+    e.bot.px[MINT] = (usd_at_entry * 0.6, e.now())                      # the pool opens 40 % lower
+    now[0] += 20
+    e.step([])
+    r = st.q("SELECT * FROM nc_paper WHERE cfg='B'")[0]
+    assert r["status"] == "closed" and r["reason"].startswith("tốt nghiệp") and 0.55 < r["ratio"] < 0.6
+
+
+def test_a_graduated_position_without_a_pool_price_is_booked_at_half(tmp_path, monkeypatch):
+    now = [T0 + 5]
+    st, e, vs, vt = _strong(tmp_path, monkeypatch, now)
+    e.put("x2", 301, logs(trade(W[1], 0.2, 5_000_000, ts=T0 + 75, vsol=vs, vtok=vt)), T0 + 75)
+    e.step(drain(e))
+    bp = next(p for p in e.bot.pos[MINT] if p["cfg"] == "B")
+    e.coins[MINT].migrated = True
+    now[0] = T0 + 100
+    e.step([])
+    last = bp["last_m"]
+    now[0] += B.EXT_STALE_S + 1
+    e.step([])
+    r = st.q("SELECT * FROM nc_paper WHERE cfg='B'")[0]
+    assert r["status"] == "closed" and "không có giá pool" in r["reason"] and r["ratio"] < last * 0.51
+
+
 def test_scale_out_stop_loss_before_x2(tmp_path, monkeypatch):
     now = [T0 + 5]
     st, e, vs, vt = _strong(tmp_path, monkeypatch, now)

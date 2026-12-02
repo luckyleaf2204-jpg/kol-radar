@@ -63,6 +63,7 @@ PAPER_USD = float(os.environ.get("NC_PAPER_USD") or 10)        # size of one buy
 SIZE_SOL = float(os.environ.get("NC_PAPER_SOL") or 0.03)       # used when the SOL price is not known yet
 LATENCY_S = float(os.environ.get("NC_PAPER_LATENCY_S") or 10)
 FEE = 0.0125                                                   # pump.fun fee + creator fee, each side (approx.)
+GRAD_NO_PRICE = 0.5                                            # a graduated position with no pool price for 30 min: half the last curve value
 TX_SOL = 0.0004                                                # network + priority fee of one transaction (a real bot pays it)
 RENT_SOL = 0.00204                                             # rent of the token account the first buy opens (not reclaimed)
 
@@ -496,7 +497,7 @@ class _NoBook:
 class _Gone:
     """A coin seen for the last time: its last curve state, flagged as having left."""
     def __init__(self, c):
-        self.vs, self.migrated = c.vs, True
+        self.vs, self.migrated, self.gone = c.vs, bool(getattr(c, "migrated", False)), True
 
 
 JUP_GAP_S = 1.2                        # the free Jupiter API answers 429 when asked too often: one request per gap,
@@ -742,7 +743,7 @@ class PaperBot:
                                                 "stage": 0, "mode": "curve"})
 
     def _m_wait(self, db, p, c, now: float) -> None:
-        if c is None or c.migrated:
+        if c is None or c.migrated or getattr(c, "gone", False):
             self._set(db, p, status="closed", reason="không vào: coin rời curve khi đang kiểm X", ratio=None, exit_t=now)
             return
         x = self.xcheck.res.get(p["mint"])
@@ -761,7 +762,7 @@ class PaperBot:
         self._set(db, p, status="pending", due_t=now + F_LATENCY_S, reason=None, note=f"{p.get('note') or ''} · {x['why']}")
 
     def _xs_wait(self, db, p, c, now: float) -> None:
-        if c is None or c.migrated:
+        if c is None or c.migrated or getattr(c, "gone", False):
             self._set(db, p, status="closed", reason="không vào: coin rời curve khi đang kiểm", ratio=None, exit_t=now)
             return
         r = self.fund.res.get(p.get("fund_key") or p["id"])
@@ -894,7 +895,7 @@ class PaperBot:
 
     def _dd(self, db, p, c, now: float) -> None:
         """DD entry: skip without the dev's own X; wait while snipers still hold and the MC is over DD_MC_USD."""
-        if c is None or c.migrated:
+        if c is None or c.migrated or getattr(c, "gone", False):
             self._set(db, p, status="closed", reason="không vào: coin rời curve khi đang chờ", ratio=None, exit_t=now)
             return
         x = self.xcheck.res.get(p["mint"])
@@ -939,11 +940,11 @@ class PaperBot:
                     self._dd(db, p, c, now)
                 continue
             if p["status"] == "pending":
-                if c is None or c.migrated:
+                if c is None or c.migrated or getattr(c, "gone", False):
                     self._set(db, p, status="closed", reason="không khớp: coin rời curve / hết cửa sổ", ratio=None, exit_t=now)
                 continue
             if p.get("mode", "curve") == "curve":
-                left = c is None or c.migrated
+                left = c is None or c.migrated or getattr(c, "gone", False)
                 if not left and p.get("cap_sol") and p["status"] == "open":
                     self.alloc_look(db, p, c, now)
                 if not left:
@@ -957,8 +958,20 @@ class PaperBot:
                 if CONFIGS[p["cfg"]].get("scale"):           # E keeps riding: followed by the USD price from now on
                     self._set(db, p, mode="ext", last_t=now)
                     p["last_m"] = m
+                elif c is not None and c.migrated and not CONFIGS[p["cfg"]].get("copy"):
+                    # 2026-12-02 owner: the last curve price at migration is not sellable (it inflated XB30 to +3.7 %, real
+                    # ~ -1..-4 %): the position is sold at the first price of the graduated pool (Jupiter) instead
+                    self._set(db, p, mode="grad", last_t=now)
+                    p["last_m"] = m
                 else:
                     self._step(db, p, now, m or 0.0, force="coin rời curve / hết cửa sổ 120 phút")
+            elif p.get("mode") == "grad":                    # graduated: sold at the pool's first price
+                m = self._ext_m(p)
+                if m is not None:
+                    self._step(db, p, now, m, force="tốt nghiệp: bán ở giá đầu tiên trên pool")
+                elif now - (p.get("last_t") or now) >= EXT_STALE_S:
+                    self._step(db, p, now, (p.get("last_m") or 0.0) * GRAD_NO_PRICE,
+                               force="tốt nghiệp: không có giá pool 30 phút (ghi 50% giá curve cuối)")
             else:                                            # off the curve: Jupiter price
                 m = self._ext_m(p)
                 if m is not None:
@@ -968,7 +981,7 @@ class PaperBot:
         self._drop(mint)
 
     def ext_mints(self) -> list[str]:
-        return sorted({m for m, ps in self.pos.items() for p in ps if p.get("mode") == "ext" and p["status"] == "open"})
+        return sorted({m for m, ps in self.pos.items() for p in ps if p.get("mode") in ("ext", "grad") and p["status"] == "open"})
 
     def run_prices(self, stop: threading.Event) -> None:
         """Side thread: USD prices of the tokens followed off the curve (never in the stream thread)."""
