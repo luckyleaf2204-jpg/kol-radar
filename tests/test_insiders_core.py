@@ -455,6 +455,19 @@ def test_telegram_only_for_creates_and_rug_makers_are_dropped(tmp_path):
     assert len(sent) == 1 and "young" in sent[0]
 
 
+def test_priority_group_buys_are_sent_at_once_whatever_the_coin_age(tmp_path):
+    """Owner 2026-12-02: the DEEP group (Ronnie's STANK -> MACCA -> DEEP chain): its buys / receives / creates go to
+    Telegram at once, any coin age; its sells and SOL moves do not; other groups keep the CREATE-only rule."""
+    assert "DEEP" in WT.NOTIFY_GROUPS and WT.GROUP_MIN_SOL == 1.0
+    sent = []
+    w = WT.Watcher({"tokens": [], "tickers": {}}, tmp_path / "w.json", rpc=lambda m, p: [],
+                   notify=lambda txt: sent.append(txt) or True, notify_levels=("vip", "vipstrong"))
+    deep = {"level": "vip", "wallet": WALLET, "grp": "group:DEEP", "sol": 1.5, "age_h": 900.0}
+    w._send([{**deep, "kind": "BUY", "mint": "oldcoin", "sig": "b"}, {**deep, "kind": "SELL", "mint": "oldcoin", "sig": "s"},
+             {**deep, "kind": "SOL_IN", "sig": "i"}, {**deep, "kind": "BUY", "mint": "x", "sig": "o", "grp": "group:STANK"}])
+    assert len(sent) == 1 and "NHÓM DEEP" in sent[0] and "oldcoin" in sent[0]
+
+
 def test_no_notifier_without_telegram_env(tmp_path, monkeypatch):
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)

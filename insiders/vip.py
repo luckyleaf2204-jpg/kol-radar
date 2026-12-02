@@ -17,6 +17,7 @@ from collections import deque
 
 from insiders.pairs import tiers as pair_tiers, win_counts
 from insiders.scan import KNOWN_LABELS, on_curve
+from insiders import watch as W
 from insiders.watch import MIN_SOL, STABLES, WSOL, Rpc, analyse
 
 import re as _re
@@ -492,7 +493,9 @@ class VipStream:
             if ev["kind"] in ("RECEIVE", "SEND") and ev.get("mint") and not sol:
                 v = self.w._value_sol(ev["mint"], ev.get("tokens") or 0)
                 sol = round(v, 3) if v else 0
-            if sol < MIN_SOL and ev["kind"] != "CREATE":           # a listed wallet creating a coin: always
+            grp = self.family(wallet)
+            prio = grp.startswith("group:") and grp[6:].upper() in W.NOTIFY_GROUPS
+            if sol < (W.GROUP_MIN_SOL if prio else MIN_SOL) and ev["kind"] != "CREATE":   # a listed wallet creating a coin: always
                 continue
             a = {**ev, "sol": sol, "why": why, "level": "vip"}
             if ev.get("mint"):
@@ -522,6 +525,9 @@ class VipStream:
         if got >= ADOPT_IN_MIN_SOL and not moved and frm and frm not in self.wallets():
             self._adopt(frm, wallet, round(got, 3), direction="in")         # whoever pays a listed wallet is followed too
         if out:
+            for x in out:
+                if x.get("wallet"):
+                    x.setdefault("grp", self.family(x["wallet"]))
             self._track_signals(out)
             with self.w.lock:
                 self.w.state["alerts"] = (out[::-1] + self.w.state["alerts"])[:600]

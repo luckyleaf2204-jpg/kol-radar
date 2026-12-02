@@ -51,6 +51,11 @@ NOTIFY_KINDS = {k.strip().upper() for k in (os.environ.get("WATCH_NOTIFY_KINDS")
 # coin even when its maker wallet came through a swap service and is not followed)
 NOTIFY_NEW_KINDS = {k.strip().upper() for k in (os.environ.get("WATCH_NOTIFY_NEW") or "GROUPBUY,VIPSTRONG").split(",") if k.strip()}
 NEW_GROUP_MAX_AGE_S = float(os.environ.get("WATCH_NEW_GROUP_MAX_AGE_S") or 3600)
+# owner 2026-12-02: priority groups (the DEEP / STANK / MACCA caller chain of @RonnieRiches): any buy / receive / create
+# by their wallets (or wallets they fund) is sent at once, from GROUP_MIN_SOL and whatever the coin's age
+NOTIFY_GROUPS = {g.strip().upper() for g in (os.environ.get("WATCH_NOTIFY_GROUPS") or "DEEP").split(",") if g.strip()}
+GROUP_MIN_SOL = float(os.environ.get("WATCH_GROUP_MIN_SOL") or 1.0)
+GROUP_KINDS = {"BUY", "RECEIVE", "CREATE", "GROUPBUY", "VIPSTRONG"}
 RUG_MAX_BUYERS = int(os.environ.get("RUG_MAX_BUYERS") or 15)
 RUG_MIN_COINS = int(os.environ.get("RUG_MIN_COINS") or 2)
 RUG_SHARE = float(os.environ.get("RUG_SHARE") or 0.6)
@@ -766,6 +771,9 @@ class Watcher:
                 if why:
                     self.drop_rug_dev(a["wallet"], why)
                     continue
+            if is_priority(a):
+                todo.append(a)
+                continue
             if a.get("level") not in self.notify_levels:
                 continue
             if "ALL" in NOTIFY_KINDS or a.get("kind") in NOTIFY_KINDS or                     (a.get("kind") in NOTIFY_NEW_KINDS and self._young(a, NEW_GROUP_MAX_AGE_S)):
@@ -776,7 +784,10 @@ class Watcher:
         todo.sort(key=lambda a: order.get(a.get("level"), 9))
         sent = 0
         for a in todo[:15]:
-            sent += bool(self.notify(alert_text(a, self.tickers)))
+            text = alert_text(a, self.tickers)
+            if is_priority(a):
+                text = f"🐋 <b>NHÓM {a['grp'].split(':', 1)[1]} (Ronnie: STANK → MACCA → DEEP)</b>\n" + text
+            sent += bool(self.notify(text))
         if len(todo) > 15:
             self.notify(f"… và {len(todo) - 15} cảnh báo khác trên dashboard")
         with self.lock:
@@ -887,6 +898,12 @@ def alert_text(a: dict, tickers: dict | None = None) -> str:
     elif a.get("paper") == "no_route":
         lines.append("📄 Paper: Jupiter chưa có route mua coin này")
     return "\n".join(lines)
+
+
+def is_priority(a: dict) -> bool:
+    """A buy / receive / create of a priority group's wallet (a['grp'] = 'group:NAME', set by the VIP stream)."""
+    g = str(a.get("grp") or "")
+    return g.startswith("group:") and g[6:].upper() in NOTIFY_GROUPS and a.get("kind") in GROUP_KINDS
 
 
 def rug_dev_check(db_path):
