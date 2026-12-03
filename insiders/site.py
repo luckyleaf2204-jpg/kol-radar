@@ -823,6 +823,7 @@ def open_newcoins(sdir: Path, on: bool):
     threading.Thread(target=eng.dw.run, args=(stop,), daemon=True, name="devwatch").start()      # dev watch: funders
     threading.Thread(target=eng.dw.run_scan, args=(stop,), daemon=True, name="devwatch-kids").start()   # their children
     threading.Thread(target=eng.grad.run, args=(stop,), daemon=True, name="gradwatch").start()   # prices after graduation
+    start_shadow(sdir, eng, stop)
     eng.live = start_livebot(sdir, eng, stop)
     threading.Thread(target=stream.run_forever, args=(stop,), daemon=True, name="nc-stream").start()
     print(f"[insiders] New Coins LIVE: stream {stream.stat['provider']} websocket", flush=True)
@@ -873,6 +874,20 @@ def _dd_xclient(sdir: Path):
     except Exception as e:                                      # DD then checks the link only
         print(f"[insiders] DD X check: link only ({type(e).__name__})", flush=True)
         return None
+
+
+def start_shadow(sdir: Path, eng, stop) -> None:
+    """The shadow of the real bot (insiders.shadow): Jupiter quotes only, no key, no transaction. LIVEBOT_SHADOW=1, and
+    only while the real bot is off (LIVEBOT != 1)."""
+    import threading
+    if os.environ.get("LIVEBOT_SHADOW") != "1" or os.environ.get("LIVEBOT") == "1":
+        return
+    from insiders import liveshadow as SH
+    from insiders.track import Store
+    sh = SH.Shadow(Store(sdir / "insiders_track.db"))
+    eng.bot.live = sh
+    threading.Thread(target=sh.run_forever, args=(stop,), daemon=True, name="shadow").start()
+    print(f"[insiders] bot bóng (chỉ báo giá Jupiter, không ví): {','.join(sorted(sh.plans))}", flush=True)
 
 
 def start_livebot(sdir: Path, eng, stop):

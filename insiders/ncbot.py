@@ -773,6 +773,8 @@ class PaperBot:
             return
         why = r["why"] if r else "không kiểm kịp nguồn vốn"
         self._set(db, p, status="pending", due_t=now + F_LATENCY_S, reason=None, note=f"{p.get('note') or ''} · {why}")
+        if self.live is not None:
+            self.live.paper_event("open", p)                     # funding passed: a real bot would buy now
 
     def _set(self, db, p, **kw):
         p.update(kw)
