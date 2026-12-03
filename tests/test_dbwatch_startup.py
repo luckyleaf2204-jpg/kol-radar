@@ -28,3 +28,21 @@ def test_startup_checkpoint_skips_small_or_missing_wal(tmp_path):
     sqlite3.connect(p).execute("CREATE TABLE t (x)")
     assert D.startup_checkpoint(p) is None
     assert D.startup_checkpoint(tmp_path / "none.db") is None
+
+
+def test_prune_drops_dead_half_copies_but_not_other_folders(tmp_path):
+    import os
+    import time
+    from insiders import backup as B
+    for name in ("20261203T010000Z", "20261203T020000Z", "20261203T030000Z"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "manifest.json").write_text("{}")
+    dead, fresh, other = tmp_path / "20261203T011500Z", tmp_path / "20261203T040000Z", tmp_path / "keepme"
+    for d in (dead, fresh, other):
+        d.mkdir()
+    old = time.time() - 7200
+    os.utime(dead, (old, old))
+    os.utime(other, (old, old))
+    gone = {d.name for d in B.prune(tmp_path, keep=2)}
+    assert gone == {"20261203T010000Z", "20261203T011500Z"}
+    assert fresh.exists() and other.exists()

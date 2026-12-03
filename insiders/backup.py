@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import time
@@ -100,6 +101,9 @@ def backup(state_dir: str | Path, files=FILES, keep: int = KEEP, reason: str = "
     return out
 
 
+_STAMP = __import__("re").compile(r"\d{8}T\d{6}Z")
+
+
 def prune(root: str | Path, keep: int = KEEP) -> list[Path]:
     """Drop the oldest backups beyond `keep` (only folders holding a manifest: nothing else is touched)."""
     root = Path(root)
@@ -107,6 +111,10 @@ def prune(root: str | Path, keep: int = KEEP) -> list[Path]:
         return []
     dirs = sorted((d for d in root.iterdir() if d.is_dir() and (d / "manifest.json").is_file()), key=lambda d: d.name)
     gone = dirs[:-keep] if len(dirs) > keep else []
+    # 2026-12-03: a start that died mid-copy leaves a folder with no manifest (225 of them, 0.75 GB, in one crash
+    # loop): such a folder older than an hour is a dead half copy, never a backup
+    gone += [d for d in root.iterdir() if d.is_dir() and not (d / "manifest.json").is_file() and _STAMP.fullmatch(d.name)
+             and time.time() - d.stat().st_mtime > 3600]
     for d in gone:
         shutil.rmtree(d, ignore_errors=True)
     return gone
