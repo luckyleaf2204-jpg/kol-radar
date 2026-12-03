@@ -44,7 +44,7 @@ DEFAULT_WALLETS = {"6DQAGJT7VZPVBsuG4kn3AvpyHCEi7B2RFFvMZdbqQqqP": "cupsey",   #
                    "omegoMAe1AMY5MFKQQr3JwXVy8F4eCvmBAfcpo8XAfq": "VÍ THẮNG omego",
                    "64hP97Bwr5PubotcTeGgfhkFrGiLVVxT2kVo9M9b4AEz": "VÍ THẮNG 64hP"}
 WIN_LABEL = "VÍ THẮNG"                # copied wallets whose buys also go to Telegram (site.py)
-WIN_ALERT_MIN_SOL = float(os.environ.get("WIN_ALERT_MIN_SOL") or 1.5)   # smaller buys: paper copy only, no Telegram
+WIN_ALERT_MIN_SOL = float(os.environ.get("WIN_ALERT_MIN_SOL") or 2.0)   # owner 2026-12-03: each wallet's buy >= 2 SOL to count
 WIN_ALERT_MAX_MC = float(os.environ.get("WIN_ALERT_MAX_MC") or 50_000)  # owner 2026-11-30: buys at a higher MC lose more often; no Telegram
 
 

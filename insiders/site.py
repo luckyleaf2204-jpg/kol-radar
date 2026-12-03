@@ -451,13 +451,15 @@ def esm_get(store, path: str, raw: str, svc=None) -> tuple[int, object]:
 def win_alert(send, prefix: str, min_sol: float = 0.0, max_mc: float | None = None, min_wallets: int = 2,
               window_s: float = 1800.0, now=time.time):
     """Owner 2026-12-03: Telegram only when >= min_wallets DIFFERENT copied wallets (the winner wallets and cupsey)
-    bought the same coin within window_s; one line per coin, sent at the buy that completes the group. Every buy of a
-    copied wallet counts (min_sol is no longer a gate: these wallets often buy < 1.5 SOL). Owner 2026-11-30 still
+    bought the same coin within window_s; one line per coin, sent at the buy that completes the group. Owner same day
+    (later): only buys >= min_sol count (WIN_ALERT_MIN_SOL, 2 SOL; a DEX buy by its USD value). Owner 2026-11-30 still
     holds: the MC at that buy must be <= max_mc (USD); an unknown MC is not sent. `prefix` is kept for the call site."""
     seen: dict[str, dict] = {}                                 # mint -> wallet -> (t, label, text)
     sent: set[str] = set()
 
     def note(label, wallet, mint, symbol, text, sol=None, mc=None):
+        if (sol or 0) < min_sol:
+            return                                             # a small buy does not count
         t = now()
         for m in [m for m, d in seen.items() if all(t - v[0] > window_s for v in d.values())]:
             del seen[m]                                        # forget coins with no buy in the window

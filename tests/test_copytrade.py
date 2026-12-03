@@ -250,18 +250,18 @@ def test_winner_alert_only_when_two_watched_wallets_buy_the_same_coin(tmp_path):
     st, e = setup(tmp_path)
     e.copy_wallets = {GURU: CT.WIN_LABEL + " test", W[0]: "guru"}
     sent = []
-    e.bot.on_copy = S.win_alert(sent.append, CT.WIN_LABEL)
+    e.bot.on_copy = S.win_alert(sent.append, CT.WIN_LABEL, CT.WIN_ALERT_MIN_SOL)
     e.put("buy", 102, logs(trade(GURU, 2.0, 1000, ts=T0 + 10, vsol=32_000_000_000, vtok=1_006_000_000_000_000)), T0 + 11)
     e.step(drain(e))
     assert not sent                                              # one wallet: nothing
-    e.put("b2", 103, logs(trade(W[0], 0.3, 1000, ts=T0 + 12, vsol=34_000_000_000, vtok=950_000_000_000_000)), T0 + 13)
+    e.put("b2", 103, logs(trade(W[0], 2.5, 1000, ts=T0 + 12, vsol=34_000_000_000, vtok=950_000_000_000_000)), T0 + 13)
     e.step(drain(e))
     assert len(sent) == 1 and "2 ví theo dõi cùng mua" in sent[0] and MINT in sent[0] and "guru" in sent[0] and "2.00 SOL" in sent[0]
     clock = [1000.0]
     out = []
-    n = S.win_alert(out.append, CT.WIN_LABEL, max_mc=CT.WIN_ALERT_MAX_MC, now=lambda: clock[0])
-    n("A", "wa", "M1", "FOX", "mua 0.2 SOL", 0.2, 30_000)
-    n("A", "wa", "M1", "FOX", "mua lại", 0.2, 30_000)          # the same wallet again: still one wallet
+    n = S.win_alert(out.append, CT.WIN_LABEL, 1.0, max_mc=CT.WIN_ALERT_MAX_MC, now=lambda: clock[0])
+    n("A", "wa", "M1", "FOX", "mua 1.2 SOL", 1.2, 30_000)
+    n("A", "wa", "M1", "FOX", "mua lại", 1.2, 30_000)          # the same wallet again: still one wallet
     assert not out
     clock[0] += 1801
     n("B", "wb", "M1", "FOX", "mua 1 SOL", 1.0, 30_000)        # too late after A: not a group
@@ -271,3 +271,10 @@ def test_winner_alert_only_when_two_watched_wallets_buy_the_same_coin(tmp_path):
     n("D", "wd", "M1", "FOX", "mua 1 SOL", 1.0, 40_000)
     n("E", "we", "M1", "FOX", "mua 1 SOL", 1.0, 40_000)        # one line per coin
     assert len(out) == 1 and "3 ví" in out[0] and CT.WIN_ALERT_MAX_MC == 50_000
+    two = []
+    m = S.win_alert(two.append, CT.WIN_LABEL, CT.WIN_ALERT_MIN_SOL, CT.WIN_ALERT_MAX_MC)
+    m("A", "wa", "M2", "X", "mua 3 SOL", 3.0, 20_000)
+    m("B", "wb", "M2", "X", "mua 1.9 SOL", 1.9, 20_000)   # owner: each buy >= 2 SOL
+    assert not two and CT.WIN_ALERT_MIN_SOL == 2.0
+    m("C", "wc", "M2", "X", "mua 2 SOL", 2.0, 20_000)
+    assert len(two) == 1 and "1.9" not in two[0]
