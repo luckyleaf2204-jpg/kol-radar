@@ -448,17 +448,30 @@ def esm_get(store, path: str, raw: str, svc=None) -> tuple[int, object]:
     return 404, {"error": "route"}
 
 
-def win_alert(send, prefix: str, min_sol: float = 0.0, max_mc: float | None = None):
-    """A copied wallet labelled `prefix` (the owner's winner wallets) opened a paper copy with a buy >= min_sol (SOL,
-    or its USD value in SOL off the curve): one Telegram line. Smaller buys are copied on paper only (these wallets
-    buy 100+ coins a day). Owner 2026-11-30: only an early entry (MC <= max_mc, USD) is sent; an unknown MC is not."""
+def win_alert(send, prefix: str, min_sol: float = 0.0, max_mc: float | None = None, min_wallets: int = 2,
+              window_s: float = 1800.0, now=time.time):
+    """Owner 2026-12-03: Telegram only when >= min_wallets DIFFERENT copied wallets (the winner wallets and cupsey)
+    bought the same coin within window_s; one line per coin, sent at the buy that completes the group. Every buy of a
+    copied wallet counts (min_sol is no longer a gate: these wallets often buy < 1.5 SOL). Owner 2026-11-30 still
+    holds: the MC at that buy must be <= max_mc (USD); an unknown MC is not sent. `prefix` is kept for the call site."""
+    seen: dict[str, dict] = {}                                 # mint -> wallet -> (t, label, text)
+    sent: set[str] = set()
+
     def note(label, wallet, mint, symbol, text, sol=None, mc=None):
-        if not str(label).startswith(prefix) or (sol or 0) < min_sol:
+        t = now()
+        for m in [m for m, d in seen.items() if all(t - v[0] > window_s for v in d.values())]:
+            del seen[m]                                        # forget coins with no buy in the window
+        d = seen.setdefault(mint, {})
+        d.setdefault(wallet, (t, label, text))
+        group = {w: v for w, v in d.items() if t - v[0] <= window_s}
+        if mint in sent or len(group) < min_wallets:
             return
         if max_mc is not None and (not mc or mc > max_mc):
             return
-        send(f"🟢 <b>{label}</b> vừa mua {symbol or mint[:6]} · https://pump.fun/coin/{mint}\n{text}\n"
-             f"Ví {wallet}: mua sớm nhiều coin từng lên ≥ $5M. Đang chép trên giấy (CP). Chỉ là cảnh báo, không phải lời khuyên mua.")
+        sent.add(mint)
+        lines = "\n".join(f"• <b>{v[1]}</b>: {v[2]}" for v in sorted(group.values(), key=lambda v: v[0]))
+        send(f"🟢 <b>{len(group)} ví theo dõi cùng mua</b> {symbol or mint[:6]} · https://pump.fun/coin/{mint}\n{lines}\n"
+             f"Các ví này mua sớm nhiều coin từng lên ≥ $5M. Chỉ là cảnh báo, không phải lời khuyên mua.")
     return note
 
 

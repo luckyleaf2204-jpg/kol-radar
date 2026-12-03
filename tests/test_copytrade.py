@@ -242,25 +242,32 @@ def test_a_buy_during_a_restart_is_seen_from_the_saved_token_list(tmp_path):
     assert cw2.scan_once() == 1
 
 
-def test_winner_wallet_copy_sends_one_telegram_line(tmp_path):
-    """Owner 2026-11-30: the 5 winner wallets (early buyers of many pump.fun coins that reached $5M) are copied on paper
-    and a big buy (>= WIN_ALERT_MIN_SOL) goes to Telegram; small buys and other copied wallets (cupsey) do not."""
+def test_winner_alert_only_when_two_watched_wallets_buy_the_same_coin(tmp_path):
+    """Owner 2026-12-03: Telegram only when 2 different copied wallets bought the same coin (one line per coin, sent
+    at the second wallet's buy); one wallet alone, even a big buy, sends nothing. MC <= $50K still required."""
     from insiders import site as S
-    assert sum(1 for v in CT.DEFAULT_WALLETS.values() if v.startswith(CT.WIN_LABEL)) == 5 and CT.WIN_ALERT_MIN_SOL == 1.5
+    assert sum(1 for v in CT.DEFAULT_WALLETS.values() if v.startswith(CT.WIN_LABEL)) == 5
     st, e = setup(tmp_path)
     e.copy_wallets = {GURU: CT.WIN_LABEL + " test", W[0]: "guru"}
     sent = []
-    e.bot.on_copy = S.win_alert(sent.append, CT.WIN_LABEL, CT.WIN_ALERT_MIN_SOL)
+    e.bot.on_copy = S.win_alert(sent.append, CT.WIN_LABEL)
     e.put("buy", 102, logs(trade(GURU, 2.0, 1000, ts=T0 + 10, vsol=32_000_000_000, vtok=1_006_000_000_000_000)), T0 + 11)
-    e.put("b2", 103, logs(trade(W[0], 2.0, 1000, ts=T0 + 12, vsol=34_000_000_000, vtok=950_000_000_000_000)), T0 + 13)
     e.step(drain(e))
-    assert len(sent) == 1 and CT.WIN_LABEL in sent[0] and MINT in sent[0] and "2.00 SOL" in sent[0]
-    small = []
-    S.win_alert(small.append, CT.WIN_LABEL, CT.WIN_ALERT_MIN_SOL)(CT.WIN_LABEL + " x", GURU, MINT, "FOX", "mua 0.50 SOL", 0.5)
-    assert not small                                             # copied on paper, no Telegram
-    capped = []                                                  # owner 2026-11-30: only an early entry (MC <= $50K)
-    n = S.win_alert(capped.append, CT.WIN_LABEL, CT.WIN_ALERT_MIN_SOL, CT.WIN_ALERT_MAX_MC)
-    n(CT.WIN_LABEL + " x", GURU, MINT, "FOX", "mua 2 SOL", 2.0, 30_000)
-    n(CT.WIN_LABEL + " x", GURU, MINT, "FOX", "mua 2 SOL", 2.0, 120_000)
-    n(CT.WIN_LABEL + " x", GURU, MINT, "FOX", "mua 2 SOL", 2.0, None)
-    assert CT.WIN_ALERT_MAX_MC == 50_000 and len(capped) == 1
+    assert not sent                                              # one wallet: nothing
+    e.put("b2", 103, logs(trade(W[0], 0.3, 1000, ts=T0 + 12, vsol=34_000_000_000, vtok=950_000_000_000_000)), T0 + 13)
+    e.step(drain(e))
+    assert len(sent) == 1 and "2 ví theo dõi cùng mua" in sent[0] and MINT in sent[0] and "guru" in sent[0] and "2.00 SOL" in sent[0]
+    clock = [1000.0]
+    out = []
+    n = S.win_alert(out.append, CT.WIN_LABEL, max_mc=CT.WIN_ALERT_MAX_MC, now=lambda: clock[0])
+    n("A", "wa", "M1", "FOX", "mua 0.2 SOL", 0.2, 30_000)
+    n("A", "wa", "M1", "FOX", "mua lại", 0.2, 30_000)          # the same wallet again: still one wallet
+    assert not out
+    clock[0] += 1801
+    n("B", "wb", "M1", "FOX", "mua 1 SOL", 1.0, 30_000)        # too late after A: not a group
+    assert not out
+    n("C", "wc", "M1", "FOX", "mua 1 SOL", 1.0, 120_000)       # a group, but the MC is over $50K
+    assert not out
+    n("D", "wd", "M1", "FOX", "mua 1 SOL", 1.0, 40_000)
+    n("E", "we", "M1", "FOX", "mua 1 SOL", 1.0, 40_000)        # one line per coin
+    assert len(out) == 1 and "3 ví" in out[0] and CT.WIN_ALERT_MAX_MC == 50_000
