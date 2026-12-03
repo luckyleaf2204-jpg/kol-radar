@@ -751,10 +751,10 @@ class Engine:
         q1 = lambda sql, a=(): _rq(self.s)(sql, a)[0]["n"]        # noqa: E731
         hit = getattr(self, "_counts", None)
         if not hit or self.now() - hit[0] > 30:                  # the 24 h counts: at most every 30 s (the page polls)
+            c = _rq(self.s)("SELECT COUNT(*) AS n, SUM(buyers > 0) AS b, SUM(smart > 0) AS s FROM nc_coin "
+                            "WHERE t_create >= ?", (day,))[0]          # one pass over the day's coins, not three
             hit = self._counts = (self.now(), {
-                "coins_24h": q1("SELECT COUNT(*) AS n FROM nc_coin WHERE t_create >= ?", (day,)),
-                "with_buys_24h": q1("SELECT COUNT(*) AS n FROM nc_coin WHERE t_create >= ? AND buyers > 0", (day,)),
-                "smart_coins_24h": q1("SELECT COUNT(*) AS n FROM nc_coin WHERE t_create >= ? AND smart > 0", (day,)),
+                "coins_24h": c["n"] or 0, "with_buys_24h": c["b"] or 0, "smart_coins_24h": c["s"] or 0,
                 "signals_24h": q1("SELECT COUNT(*) AS n FROM nc_signal WHERE seen_at >= ?", (day,)),
                 "obs_24h": q1("SELECT COUNT(*) AS n FROM nc_obs WHERE taken_at >= ?", (day,))})
         return {**self.stat, "sol_usd": self.sol_usd, "active_coins": len(self.coins), "late_coins": len(self.late), "queue": self.q.qsize(), "smart_watchlist": len(self.book.smart), "paper_open": sum(len(v) for v in self.bot.pos.values()), "paper_prices": self.bot.stat,

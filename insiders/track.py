@@ -309,6 +309,9 @@ ENSURE_INDEXES = (
     "CREATE TABLE IF NOT EXISTS nc_copy_ev (wallet TEXT, mint TEXT, buy INTEGER, ui REAL, usd REAL, price_usd REAL, "
     "mc_usd REAL, liq_usd REAL, symbol TEXT, name TEXT, t REAL)",
     "CREATE INDEX IF NOT EXISTS ncce_wallet ON nc_copy_ev (wallet, t)",
+    # 2026-12-03: the New Coins list reads the watched wallets' buys of its coins; through nct_mint it scanned every
+    # trade of those coins (24 h: 190K rows, 12 s per poll). Partial: only the ~3 % smart buys.
+    "CREATE INDEX IF NOT EXISTS nct_smart_buy ON nc_trade (mint, t) WHERE smart=1 AND buy=1",
 )
 
 
