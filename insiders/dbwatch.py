@@ -84,3 +84,27 @@ def start(db_path: str | Path) -> WalGuard | None:
     g = WalGuard(db_path)
     threading.Thread(target=g.run, args=(threading.Event(),), daemon=True, name="walguard").start()
     return g
+
+def startup_checkpoint(db_path: str | Path, timeout_s: float = 900.0, out=None) -> tuple | None:
+    """Before any thread opens the database (2026-12-03: a 4.7 GB -wal made every start fail with "database is locked"
+    for 3 h: the background backup and the store raced through the slow WAL recovery and the store gave up after 30 s).
+    One connection, nothing else open yet: fold the WAL into the database and truncate it. Copies committed pages only."""
+    p = Path(db_path)
+    wal = Path(f"{p}-wal")
+    if not p.is_file() or not wal.is_file() or wal.stat().st_size < (64 << 20):
+        return None
+    out = out or sys.stderr
+    size, t = wal.stat().st_size, time.time()
+    try:
+        db = sqlite3.connect(str(p), timeout=timeout_s)
+        try:
+            db.execute(f"PRAGMA busy_timeout={int(timeout_s * 1000)}")
+            r = tuple(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone())
+        finally:
+            db.close()
+    except sqlite3.Error as e:                                 # never blocks the start: the old path still runs
+        print(f"[insiders] WAL lúc khởi động {size >> 20} MB: không gộp được ({e})", file=out, flush=True)
+        return None
+    print(f"[insiders] WAL lúc khởi động {size >> 20} MB: đã gộp vào DB trong {time.time() - t:.0f} s {r}", file=out, flush=True)
+    return r
+

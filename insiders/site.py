@@ -1187,6 +1187,8 @@ def serve(host: str = "127.0.0.1", port: int = 8780, watch: bool = True, svc: In
           callers_app=None):
     svc = svc or InsiderService()
     sdir, durable = state_dir()
+    from insiders.dbwatch import startup_checkpoint
+    startup_checkpoint(sdir / "insiders_track.db")            # a big WAL left by a crash / the guard: fold it first
     started = svc.start_watch(sdir / "insider_watch.json") if watch and (os.environ.get("INSIDER_WATCH") or "1") != "0" \
         else False
     health = {"ok": True, "app": "insiders", "paper": True, "commit": git_commit(),
