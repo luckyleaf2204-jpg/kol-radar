@@ -241,6 +241,19 @@ MIGRATIONS = [
         PRIMARY KEY (job, wallet));
     CREATE INDEX IF NOT EXISTS trn_todo ON trace_node (state, job, hop);
     """,
+    # v9 (seed lists for the wallet trace): the identifiers a user's research list names (wallets, mints, signatures,
+    # full or abbreviated: an abbreviated one is never sent to the RPC until resolved from on-chain data), and one
+    # evidence row per transaction read (fee payer, signers, account keys, SOL changes, system / token transfers).
+    """
+    CREATE TABLE IF NOT EXISTS trace_seed (
+        ref TEXT, kind TEXT, coin TEXT, role TEXT, list TEXT, status TEXT, priority TEXT, note TEXT, resolved TEXT,
+        resolved_sig TEXT, added REAL, updated REAL, PRIMARY KEY (ref, kind, coin, role));
+    CREATE TABLE IF NOT EXISTS trace_tx (
+        sig TEXT PRIMARY KEY, slot INTEGER, block_time REAL, fee_payer TEXT, signers TEXT, account_keys TEXT,
+        sol_changes TEXT, system_transfers TEXT, token_transfers TEXT, tx_type TEXT, err TEXT, source TEXT,
+        verification TEXT, read_at REAL);
+    CREATE INDEX IF NOT EXISTS ttx_time ON trace_tx (block_time);
+    """,
 ]
 
 

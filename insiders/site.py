@@ -784,6 +784,14 @@ def trace_get(tr, path: str, raw: str) -> tuple[int, object]:
             return 400, {"error": "wallet"}
         rows = tr.jobs(100)
         return 200, {"jobs": [r for r in rows if not w or r["root"] == w][:30]}
+    if name == "seeds":
+        return 200, tr.seeds()
+    if name == "tx":
+        sig = q.get("sig") or ""
+        if not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{64,90}", sig):
+            return 400, {"error": "sig"}
+        d = tr.tx_evidence(sig)
+        return (200, d) if d else (404, {"error": "tx"})
     if name == "job":
         try:
             jid = int(q.get("id") or "")

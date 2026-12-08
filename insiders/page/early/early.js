@@ -591,10 +591,11 @@ const sigLinks = (sigs) => (sigs || []).filter(Boolean).slice(0, 3).map((g) => `
 
 async function viewTrace(arg, a2, a3) {
   clearInterval(T.timer);
+  if (arg === "tx" && a2) return viewTraceTx(a2);
   if (arg && arg !== "new") return viewTraceJob(Number(arg), a2);
   const st = await tapi("status");
   if (st.off) return setMain(`<section class="panel"><div class="warnbox">Truy vết ví đang tắt trên máy chủ này (${esc(st.note || "")}). Không có lệnh gọi RPC nào được thực hiện.</div></section>`);
-  const js = await tapi("jobs");
+  const [js, sd] = await Promise.all([tapi("jobs"), tapi("seeds")]);
   const pre = arg === "new" && a2 ? a2 : "";
   const cols = [
     { k: "id", t: "#", num: true }, { k: "root", t: "Ví gốc", sort: false, f: (r) => walletLink(r.root) },
@@ -614,6 +615,7 @@ async function viewTrace(arg, a2, a3) {
       <div class="note">Đọc chữ ký và giao dịch của ví (chỉ đọc, không ký, không gửi), ghi mọi lần chuyển SOL / token vào và ra; ví đối tác được đọc tiếp đến số tầng đã chọn.
         Sàn và hub (≥ 100 giao dịch, ≥ 1/phút) chỉ hiển thị, không mở rộng. Mỗi dòng tiền kèm chữ ký giao dịch để đối chiếu trên Solscan.
         Ví tìm được là ví <b>có liên quan</b> theo bằng chứng on-chain, không phải kết luận cùng chủ.</div></section>
+    ${seedPanel(sd)}
     <section class="panel"><header><h2>Các lần truy vết</h2><span class="grow"></span><span class="count">${js.jobs.length}</span></header>
       ${js.jobs.length ? table("tr-jobs", cols, js.jobs, { href: (r) => `#/trace/${r.id}`, sort: "id" }) : `<div class="empty">Chưa có lần truy vết nào</div>`}</section>`, () => viewTrace(arg, a2, a3));
   $("#tf").onsubmit = async (e) => {
@@ -644,7 +646,8 @@ async function viewTraceJob(id, focus) {
     { k: "ts", t: "Thời điểm (UTC)", f: (r) => `<span class="mono small">${utc(r.ts)}</span>` },
     { k: "src", t: "Từ", sort: false, f: (r) => tlink(r.src, id) }, { k: "dst", t: "Đến", sort: false, f: (r) => tlink(r.dst, id) },
     { k: "asset", t: "Tài sản", f: (r) => asset(r.asset) }, { k: "amount", t: "Lượng", num: true, f: amt },
-    { k: "sig", t: "Chữ ký giao dịch", sort: false, f: (r) => `<a class="mono small" href="${SOLSCAN.tx(r.sig)}" target="_blank" rel="noopener" title="${r.sig}">${short(r.sig, 8)} ↗</a>` }];
+    { k: "kind", t: "Nguồn", f: (r) => `<span class="bd ${r.kind === "trace" ? "in" : "st"}" title="${r.kind === "trace" ? "Đọc trực tiếp từ giao dịch gốc (RPC)" : "Cạnh có sẵn trong hệ thống (nghiên cứu / tracker)"}">${esc(r.kind)}</span>` },
+    { k: "sig", t: "Chữ ký giao dịch", sort: false, f: (r) => `<a class="mono small" href="#/trace/tx/${r.sig}" title="Bằng chứng: ${r.sig}">${short(r.sig, 8)}</a> <a class="ext" href="${SOLSCAN.tx(r.sig)}" target="_blank" rel="noopener">↗</a>` }];
   const matchCols = [
     { k: "wallet", t: "Ví đã biết", sort: false, f: (r) => tlink(r.wallet, id) + (r.label ? `<span class="sub">${esc(r.label)}</span>` : "") },
     { k: "tags", t: "Khớp với", sort: false, f: (r) => `<div class="bds">${tagBadges(r.tags)}</div>${r.creator_of ? `<span class="sub">tạo coin: ${esc(r.creator_of.join(", "))}</span>` : ""}` },
@@ -711,4 +714,43 @@ function traceGraph(d, id) {
     <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/></marker></defs>
     ${heads}${lines}${dots}</svg></div>
     <div class="note"><span style="color:var(--good)">━</span> SOL (độ dày theo lượng) · <span style="color:#b48cff">━</span> token · <span style="color:var(--warn)">┅</span> trả phí hộ · chấm đỏ = DEV / creator / CREATOR_GROUP · xanh = cohort DEPTH / STANK / INSIDERS · hồng = chủ thể ESM · xám = sàn / hub.${d.leaves.length > leaves.length ? ` Hiển thị ${leaves.length}/${d.leaves.length} ví lá nhiều liên kết nhất; đầy đủ ở bảng Dòng tiền.` : ""}</div>`;
+}
+
+
+const ST = { SEED: "in", RESOLVED: "in", USER_GIVEN: "in", INCOMPLETE: "id", CANDIDATE: "nv", UNVERIFIED: "nv" };
+function seedPanel(sd) {
+  if (!sd || sd.off || !sd.seeds || !sd.seeds.length) return "";
+  const cols = [
+    { k: "priority", t: "Ưu tiên", f: (r) => esc(r.priority || "–") },
+    { k: "kind", t: "Loại", f: (r) => esc({ wallet: "ví", mint: "mint", signature: "chữ ký", candidate_mint: "mint ứng viên" }[r.kind] || r.kind) },
+    { k: "coin", t: "Coin", f: (r) => esc(r.coin || "–") },
+    { k: "ref", t: "Định danh", sort: false, f: (r) => `<span class="mono small" title="${esc(r.ref)}">${esc(r.ref.length > 20 ? short(r.ref, 6) : r.ref)}</span>` +
+        (r.resolved && r.resolved !== r.ref ? `<span class="sub">→ ${r.kind === "signature" ? `<a href="#/trace/tx/${r.resolved}">${short(r.resolved, 8)}</a>` : walletLink(r.resolved)}${r.resolved_sig && r.kind !== "signature" ? ` qua <a href="#/trace/tx/${r.resolved_sig}">${short(r.resolved_sig, 6)}</a>` : ""}</span>` : "") },
+    { k: "role", t: "Vai trò / ghi chú", sort: false, f: (r) => `<span class="small">${esc(r.role)}</span>${r.note ? `<span class="sub">${esc(r.note)}</span>` : ""}` },
+    { k: "status", t: "Trạng thái", f: (r) => `<span class="bd ${ST[r.status] || "ch"}">${esc(r.status)}</span>` },
+    { k: "coverage", t: "Lịch sử đã đọc", sort: false, f: (r) => r.coverage ? `<span class="small">${fmt(r.coverage.sigs, 0)} chữ ký · ${esc(r.coverage.coverage || "–")}</span><span class="sub">${utc(r.coverage.oldest_ts)} → ${utc(r.coverage.newest_ts)}</span>` : "–" },
+    { k: "job", t: "Truy vết", sort: false, f: (r) => r.job ? `<a class="btn small" href="#/trace/${r.job.id}">Xem #${r.job.id}</a>` : (r.kind === "wallet" && r.status !== "INCOMPLETE" ? `<a class="btn small" href="#/trace/new/${r.resolved || r.ref}">Truy vết</a>` : "") }];
+  const n = (st) => sd.seeds.filter((r) => r.status === st).length;
+  return `<section class="panel"><header><h2>Danh sách nghiên cứu</h2><span class="grow"></span><span class="count">${esc(sd.lists.join(", "))}</span></header>
+    <div class="small muted">${sd.seeds.length} định danh · ${n("SEED")} đủ địa chỉ · ${n("RESOLVED")} đã khôi phục từ dữ liệu on-chain · ${n("INCOMPLETE")} còn rút gọn (không gửi RPC) · ${n("CANDIDATE") + n("UNVERIFIED")} ứng viên / chưa xác minh</div>
+    ${table("tr-seeds", cols, sd.seeds, { per: 50 })}
+    <div class="note">Định danh rút gọn chỉ được khôi phục khi đúng MỘT địa chỉ / chữ ký đã đọc trên chain khớp cả phần đầu và phần cuối; nhiều ứng viên thì giữ INCOMPLETE và ghi danh sách ứng viên. Không tự đoán phần thiếu.</div></section>`;
+}
+
+async function viewTraceTx(sig) {
+  const d = await tapi("tx", "sig=" + sig);
+  if (d.off) return viewTrace();
+  const rows = (xs, cols) => xs.length ? `<div class="tbl"><table><thead><tr>${cols.map((c) => `<th>${esc(c[0])}</th>`).join("")}</tr></thead><tbody>${xs.map((x) => `<tr>${cols.map((c) => `<td class="${c[2] || ""}">${c[1](x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : `<div class="empty">Không có</div>`;
+  const acc = (a) => a ? `<span class="addr"><a href="#/wallet/${a}">${short(a, 5)}</a><span class="copy" data-copy="${a}">⧉</span><a class="ext" href="${SOLSCAN.acc(a)}" target="_blank" rel="noopener">↗</a></span>` : "–";
+  setMain(`<div class="crumbs"><a href="#/trace">Truy vết ví</a> › bằng chứng giao dịch</div>
+    <section class="panel"><div class="hdr"><h1 class="small">${esc(d.sig)}</h1><span class="copy" data-copy="${d.sig}">⧉</span><a class="ext" href="${SOLSCAN.tx(d.sig)}" target="_blank" rel="noopener">solscan ↗</a></div>
+      <div class="bds"><span class="bd in">${esc(d.verification)}</span><span class="bd ch">${esc(d.tx_type)}</span><span class="bd st">nguồn: ${esc(d.source)}</span>${d.err ? `<span class="bd cg">LỖI: ${esc(d.err)}</span>` : ""}</div></section>
+    <section class="kpis k6">${kpi("Slot", fmt(d.slot, 0), "")}${kpi("Block time", `<span class="small">${utc(d.block_time)}</span>`, d.block_time ? String(d.block_time) : "", "sm")}
+      ${kpi("Ví trả phí", acc(d.fee_payer), "", "sm")}${kpi("Ví ký", d.signers.length, d.signers.map((x) => short(x, 4)).join(", "), "sm")}
+      ${kpi("Account keys", d.account_keys.length, "gồm địa chỉ từ lookup table", "sm")}${kpi("Dòng tiền ghi nhận", d.edges.length, "trong bảng edges", "sm")}</section>
+    <section class="panel"><header><h2>Chuyển SOL (System Program)</h2></header>${rows(d.system_transfers, [["Lệnh", (x) => esc(x.ix)], ["Từ", (x) => acc(x.source)], ["Đến", (x) => acc(x.destination)], ["Lamports", (x) => fmt(x.lamports, 0), "num"], ["SOL", (x) => fmt(x.sol, 9), "num"]])}</section>
+    <section class="panel"><header><h2>Chuyển token (SPL)</h2></header>${rows(d.token_transfers, [["Lệnh", (x) => esc(x.ix)], ["Mint", (x) => x.mint ? asset(x.mint) : "–"], ["Chủ gửi", (x) => acc(x.source_owner)], ["Chủ nhận", (x) => acc(x.destination_owner)], ["Raw", (x) => esc(x.raw), "num"], ["Decimals", (x) => esc(x.decimals ?? "–"), "num"], ["Lượng", (x) => fmt(x.ui, 6), "num"]])}</section>
+    <section class="panel"><header><h2>Thay đổi số dư SOL</h2></header>${rows(d.sol_changes, [["Tài khoản", (x) => acc(x.account)], ["Trước (lamports)", (x) => fmt(x.pre, 0), "num"], ["Sau", (x) => fmt(x.post, 0), "num"], ["Chênh (SOL)", (x) => `<span class="${x.delta_sol >= 0 ? "good" : "bad"}">${fmt(x.delta_sol, 9)}</span>`, "num"]])}</section>
+    <section class="panel"><header><h2>Lệnh mua / bán đã giải mã</h2></header>${rows(d.trades, [["Ví", (x) => acc(x.wallet)], ["Loại", (x) => esc(x.kind)], ["Token", (x) => asset(x.mint)], ["Lượng token", (x) => fmt(Number(x.tokens), 0), "num"], ["SOL", (x) => fmt(x.sol, 4), "num"]])}</section>
+    <section class="panel"><header><h2>Account keys</h2></header><div class="small mono" style="word-break:break-all">${d.account_keys.map((k, i) => `${i}: ${esc(k)}${d.signers.includes(k) ? " (ký)" : ""}`).join("<br>")}</div></section>`, () => viewTraceTx(sig));
 }

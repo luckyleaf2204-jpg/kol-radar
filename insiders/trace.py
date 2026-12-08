@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from collections import defaultdict, deque
@@ -63,6 +64,7 @@ def flows(tx: dict, wallet: str) -> list[dict]:
       token  balance deltas per owner and mint (pre / post token balances): the wallet's tokens going to, or coming
              from, another WALLET (an on-curve owner). Pools, curves and vaults are program accounts (off curve), so a
              swap is never taken for a transfer. WSOL and USDC / USDT are not tokens here.
+      SOL    also a token account closed to another wallet (closeAccount): owner -> destination, the account's lamports.
       FEE    the fee payer of a transaction in which another wallet also signs or has its token balance changed (a trade
              made for it): payer -> that wallet, amount = the fee in SOL (a relation, not value moved).
     A failed transaction moves nothing. Each row: src, dst, asset ('SOL', 'FEE' or the mint), amount, dir ('in' | 'out')."""
@@ -106,6 +108,23 @@ def flows(tx: dict, wallet: str) -> list[dict]:
             fee_rel = [{"src": wallet, "dst": o, "asset": "FEE", "amount": fee, "dir": "out"} for o in sorted(touched) if o != wallet and ok(o)]
         elif wallet in touched and ok(payer):
             fee_rel = [{"src": payer, "dst": wallet, "asset": "FEE", "amount": fee, "dir": "in"}]
+    # closeAccount: the closed token account's lamports go to `destination`; the money is the account owner's
+    # (its rent deposit, or unwrapped WSOL), so the flow is owner -> destination, amount = the account's balance
+    # before the transaction (exact lamports from preBalances)
+    pre_bal = dict(zip(keys, meta.get("preBalances") or []))
+    for i in _instructions(tx):
+        p = i.get("parsed")
+        if not (isinstance(p, dict) and p.get("type") == "closeAccount" and i.get("program") in ("spl-token", "spl-token-2022")):
+            continue
+        info = p.get("info") or {}
+        acct, dst, own = info.get("account"), info.get("destination"), info.get("owner") or info.get("multisigOwner")
+        lam = int(pre_bal.get(acct) or 0)
+        if not (acct and dst and own and lam) or own == dst:
+            continue
+        if dst == wallet:
+            out.append({"src": own, "dst": wallet, "asset": "SOL", "amount": lam / LAMPORTS, "dir": "in", "via": "closeAccount"})
+        elif own == wallet:
+            out.append({"src": wallet, "dst": dst, "asset": "SOL", "amount": lam / LAMPORTS, "dir": "out", "via": "closeAccount"})
     by: dict[tuple[str, str], int] = defaultdict(int)
     dec: dict[str, int] = {}
     for rows, sign in ((meta.get("preTokenBalances"), -1), (meta.get("postTokenBalances"), 1)):
@@ -417,6 +436,32 @@ class Tracer:
                         "label": a.get("label"), "path": path})
         return sorted(out, key=lambda x: (len(x["path"]), x["wallet"]))
 
+    def seeds(self) -> dict:
+        """The research lists: every identifier with its status, the wallet's signature coverage and its trace job."""
+        rows = self.s.q("SELECT * FROM trace_seed ORDER BY list DESC, priority, kind, coin, ref")
+        cov = {r["wallet"]: r for r in self.s.q("SELECT wallet, pages, sigs, coverage, oldest_ts, newest_ts FROM wallet_queue")}
+        jobs = {}
+        for r in self.s.q("SELECT id, root, status, version FROM trace_job ORDER BY id"):
+            jobs[r["root"]] = r
+        out = []
+        for r in rows:
+            w = r["resolved"] or r["ref"]
+            c = cov.get(w) if r["kind"] == "wallet" else None
+            out.append({**r, "coverage": c, "job": jobs.get(w), "read_tx": self.s.q(
+                "SELECT COUNT(*) n FROM wallet_trades WHERE wallet=?", (w,))[0]["n"] if r["kind"] == "wallet" else None})
+        return {"seeds": out, "lists": sorted({r["list"] for r in rows}, reverse=True)}
+
+    def tx_evidence(self, sig: str) -> dict | None:
+        r = self.s.q("SELECT * FROM trace_tx WHERE sig=?", (sig,))
+        if not r:
+            return None
+        e = dict(r[0])
+        for k in ("signers", "account_keys", "sol_changes", "system_transfers", "token_transfers"):
+            e[k] = json.loads(e[k] or "[]")
+        e["edges"] = self.s.q("SELECT src, dst, asset, amount, kind FROM edges WHERE sig=?", (sig,))
+        e["trades"] = self.s.q("SELECT wallet, mint, kind, tokens, sol FROM wallet_trades WHERE sig=?", (sig,))
+        return e
+
     def status(self) -> dict:
         day = time.strftime("%Y-%m-%d", time.gmtime(self.now()))
         used = self.s.q("SELECT COALESCE(SUM(calls),0) n FROM rpc_usage WHERE worker=? AND day=?", (WORKER, day))[0]["n"]
@@ -444,6 +489,398 @@ def main(argv=None) -> int:
             time.sleep(0.2)
     print(json.dumps(tr.view(job["id"]), ensure_ascii=False, default=str))
     return 0
+
+
+
+# ---------------------------------------------------------------------------------------------------- seed lists
+TXP = {"encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 1}
+_ABBR = re.compile(r"^([1-9A-HJ-NP-Za-km-z]+)…([1-9A-HJ-NP-Za-km-z]*)$")
+
+
+def is_full_key(ref: str) -> bool:
+    from insiders.track import valid_mint
+    return bool(ref) and valid_mint(ref)
+
+
+def load_seeds(store, path, now=time.time) -> dict:
+    """A user's research list (insiders/trace_seed/*.json) into trace_seed: full addresses are SEED, abbreviated ones
+    INCOMPLETE (kept, never sent to the RPC). Idempotent: an existing row keeps its status / resolution."""
+    d = json.loads(open(path, encoding="utf-8").read())
+    name, t, n = os.path.basename(str(path)), now(), 0
+
+    def put(ref, kind, coin, role, status, priority=None, note=None):
+        nonlocal n
+        n += store.x("INSERT OR IGNORE INTO trace_seed (ref, kind, coin, role, list, status, priority, note, added, updated) "
+                     "VALUES (?,?,?,?,?,?,?,?,?,?)", (ref, kind, coin or "", role or "", name, status, priority, note, t, t))
+    for c in d.get("coins", []):
+        if c.get("mint"):
+            put(c["mint"], "mint", c["symbol"], "mint", c.get("status") or "USER_GIVEN", "P1", c.get("note"))
+        else:
+            put(f"{c['symbol']}:?", "mint", c["symbol"], "mint", "UNVERIFIED", None, c.get("note"))
+    for w in d.get("wallets", []):
+        full = is_full_key(w["ref"])
+        put(w["ref"], "wallet", w.get("coin"), w.get("role"), "SEED" if full else "INCOMPLETE", w.get("priority"), w.get("note"))
+    for s in d.get("signatures", []):
+        full = len(s["ref"]) >= 80 and "…" not in s["ref"]
+        put(s["ref"], "signature", s.get("coin"), "evidence", "SEED" if full else "INCOMPLETE", None,
+            f"{s.get('date') or ''} · {s.get('claim') or ''}".strip(" ·"))
+    for m in d.get("candidate_mints", []):
+        put(m["mint"], "candidate_mint", m["symbol"], "candidate", "CANDIDATE", "P4", m.get("creator") and f"creator nêu: {m['creator']}")
+    return {"list": name, "inserted": n, "rows": store.q("SELECT COUNT(*) n FROM trace_seed WHERE list=?", (name,))[0]["n"]}
+
+
+def evidence(tx: dict, source: str) -> dict:
+    """One trace_tx row: everything the research list asks to keep for a conclusion, from the raw transaction."""
+    meta = tx.get("meta") or {}
+    msg = (tx.get("transaction") or {}).get("message") or {}
+    ks = msg.get("accountKeys") or []
+    keys = [k.get("pubkey") if isinstance(k, dict) else k for k in ks]     # jsonParsed: lookup-table keys included
+    signers = [k.get("pubkey") for k in ks if isinstance(k, dict) and k.get("signer")]
+    pre, post = meta.get("preBalances") or [], meta.get("postBalances") or []
+    sol = [{"account": keys[i], "pre": pre[i], "post": post[i], "delta_sol": (post[i] - pre[i]) / LAMPORTS}
+           for i in range(min(len(keys), len(pre), len(post))) if post[i] != pre[i]]
+    sysx, tokx = [], []
+    top = msg.get("instructions") or []
+    groups = [(str(i), [x]) for i, x in enumerate(top)] + \
+             [(f"{g.get('index')}.{j}", [x]) for g in meta.get("innerInstructions") or [] for j, x in enumerate(g.get("instructions") or [])]
+    owner = {}
+    for b in (meta.get("postTokenBalances") or []) + (meta.get("preTokenBalances") or []):
+        if b.get("accountIndex") is not None and b["accountIndex"] < len(keys):
+            owner[keys[b["accountIndex"]]] = (b.get("owner"), b.get("mint"), (b.get("uiTokenAmount") or {}).get("decimals"))
+    for idx, (x,) in groups:
+        p = x.get("parsed")
+        if not isinstance(p, dict):
+            continue
+        info = p.get("info") or {}
+        if x.get("program") == "system" and p.get("type") in ("transfer", "createAccount", "transferWithSeed") and info.get("lamports"):
+            sysx.append({"ix": idx, "source": info.get("source"), "destination": info.get("destination") or info.get("newAccount"),
+                         "lamports": int(info["lamports"]), "sol": int(info["lamports"]) / LAMPORTS})
+        elif x.get("program") in ("spl-token", "spl-token-2022") and p.get("type") == "closeAccount":
+            lam = int(dict(zip(keys, pre)).get(info.get("account")) or 0)
+            if lam:
+                sysx.append({"ix": idx, "type": "closeAccount", "account": info.get("account"), "source": info.get("owner"),
+                             "destination": info.get("destination"), "lamports": lam, "sol": lam / LAMPORTS})
+        elif x.get("program") in ("spl-token", "spl-token-2022") and p.get("type") in ("transfer", "transferChecked"):
+            src, dst = info.get("source"), info.get("destination")
+            so, do = owner.get(src, (None, None, None)), owner.get(dst, (None, None, None))
+            amt = info.get("amount") or (info.get("tokenAmount") or {}).get("amount")
+            dec = (info.get("tokenAmount") or {}).get("decimals", so[2] if so[2] is not None else do[2])
+            tokx.append({"ix": idx, "mint": info.get("mint") or so[1] or do[1], "source": src, "destination": dst,
+                         "source_owner": so[0] or info.get("authority"), "destination_owner": do[0], "raw": str(amt),
+                         "decimals": dec, "ui": (int(amt) / 10 ** dec) if amt is not None and dec is not None else None})
+    logs = " ".join(meta.get("logMessages") or [])
+    kind = "other"
+    if "Instruction: Create" in logs or any(isinstance(x.get("parsed"), dict) and x["parsed"].get("type") in ("initializeMint", "initializeMint2")
+                                            for _, (x,) in groups):
+        kind = "create"
+    elif "Instruction: Buy" in logs:
+        kind = "buy"
+    elif "Instruction: Sell" in logs:
+        kind = "sell"
+    elif tokx or sysx:
+        kind = "transfer"
+    elif any(isinstance(x.get("parsed"), dict) and x["parsed"].get("type") == "closeAccount" for _, (x,) in groups):
+        kind = "close"
+    sig = ((tx.get("transaction") or {}).get("signatures") or [None])[0]
+    return {"sig": sig, "slot": tx.get("slot"), "block_time": tx.get("blockTime"), "fee_payer": keys[0] if keys else None,
+            "signers": signers, "account_keys": keys, "sol_changes": sol, "system_transfers": sysx, "token_transfers": tokx,
+            "tx_type": kind, "err": None if meta.get("err") is None else json.dumps(meta["err"]), "source": source,
+            "verification": "RAW_RPC_VERIFIED"}
+
+
+def save_evidence(store, ev: dict, now=time.time) -> None:
+    store.x("INSERT OR REPLACE INTO trace_tx (sig, slot, block_time, fee_payer, signers, account_keys, sol_changes, system_transfers, "
+            "token_transfers, tx_type, err, source, verification, read_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (ev["sig"], ev["slot"], ev["block_time"], ev["fee_payer"], json.dumps(ev["signers"]), json.dumps(ev["account_keys"]),
+             json.dumps(ev["sol_changes"]), json.dumps(ev["system_transfers"]), json.dumps(ev["token_transfers"]), ev["tx_type"],
+             ev["err"], ev["source"], ev["verification"], now()))
+
+
+def research_addresses(root) -> dict[str, str]:
+    """Full addresses named in the research files shipped with the app (result.json, esm_seed/*.json): a second
+    pool for resolving abbreviations, marked as such (not a raw RPC read of this run)."""
+    import glob
+    out: dict[str, str] = {}
+    for f in [os.path.join(root, "result.json")] + sorted(glob.glob(os.path.join(root, "esm_seed", "*.json"))):
+        try:
+            txt = open(f, encoding="utf-8").read()
+        except OSError:
+            continue
+        for a in re.findall(r"[1-9A-HJ-NP-Za-km-z]{32,44}", txt):
+            out.setdefault(a, os.path.basename(f))
+    return out
+
+
+def resolve_abbreviations(store, research: dict[str, str] | None = None) -> list[dict]:
+    """INCOMPLETE identifiers 'PRE…SUF' matched against every address / signature actually read on chain (trace_tx
+    account keys, signatures, edges). Resolved only when exactly ONE candidate matches; otherwise left INCOMPLETE with
+    the candidates in the note (never guessed)."""
+    addrs: set[str] = set()
+    for r in store.q("SELECT account_keys FROM trace_tx"):
+        addrs.update(json.loads(r["account_keys"] or "[]"))
+    for r in store.q("SELECT src, dst FROM edges"):
+        addrs.update((r["src"], r["dst"]))
+    sigs = [r["sig"] for r in store.q("SELECT sig FROM trace_tx")]
+    out = []
+    for r in store.q("SELECT * FROM trace_seed WHERE status='INCOMPLETE'"):
+        m = _ABBR.match(r["ref"].strip())
+        if not m:
+            continue
+        pre, suf = m.groups()
+        pool = sigs if r["kind"] == "signature" else addrs
+        cand = sorted(a for a in pool if a.startswith(pre) and a.endswith(suf))
+        via = "on-chain"
+        if not cand and research and r["kind"] != "signature":
+            cand = sorted(a for a in research if a.startswith(pre) and a.endswith(suf))
+            via = "research"
+        if len(cand) == 1 and via == "research":
+            lab = KNOWN_LABELS.get(cand[0])
+            store.x("UPDATE trace_seed SET status='RESOLVED', resolved=?, note=?, updated=? WHERE ref=? AND kind=? AND coin=? AND role=?",
+                    (cand[0], f"khớp duy nhất trong dữ liệu nghiên cứu sẵn có ({research[cand[0]]}), chưa đọc giao dịch gốc trong lần này"
+                     + (f"; nhãn: {lab[0]} ({lab[1]})" if lab else ""), time.time(), r["ref"], r["kind"], r["coin"], r["role"]))
+            out.append({"ref": r["ref"], "resolved": cand[0], "evidence_sig": None, "via": "research", "label": lab})
+            continue
+        if len(cand) == 1:
+            ev = None
+            if r["kind"] != "signature":
+                e = store.q("SELECT sig FROM edges WHERE src=? OR dst=? ORDER BY ts LIMIT 1", (cand[0], cand[0])) or \
+                    store.q("SELECT sig FROM trace_tx WHERE account_keys LIKE ? LIMIT 1", (f'%"{cand[0]}"%',))
+                ev = e[0]["sig"] if e else None
+            store.x("UPDATE trace_seed SET status='RESOLVED', resolved=?, resolved_sig=?, updated=? WHERE ref=? AND kind=? AND coin=? AND role=?",
+                    (cand[0], ev or (cand[0] if r["kind"] == "signature" else None), time.time(), r["ref"], r["kind"], r["coin"], r["role"]))
+            out.append({"ref": r["ref"], "resolved": cand[0], "evidence_sig": ev, "via": "on-chain"})
+        elif len(cand) > 1:
+            store.x("UPDATE trace_seed SET note=?, updated=? WHERE ref=? AND kind=? AND coin=? AND role=?",
+                    (f"{len(cand)} ứng viên khớp, không tự chọn: " + ", ".join(cand[:5]), time.time(), r["ref"], r["kind"], r["coin"], r["role"]))
+    return out
+
+
+class SeedRun:
+    """Targeted on-chain reading for a research list, on `scan.Chain` (Helius with a SQLite cache of immutable
+    answers: a page / transaction already read is never paid twice). Only getSignaturesForAddress, getTransaction and
+    getAccountInfo are used (1 credit each); every real call is metered in rpc_usage (worker 'trace').
+    Each root wallet becomes one trace job (so the page shows it); signatures go to the Gate B tables (wallet_sigs /
+    wallet_queue: pages, last cursor, time span, complete or not), each transaction read to trace_tx (evidence),
+    its flows to edges (kind 'trace') and the wallet's trades to wallet_trades."""
+
+    VERSION = "seed-run-v1"
+
+    def __init__(self, store, chain, log=print, now=time.time):
+        from insiders.wallets import WalletHistory
+        self.s, self.c, self.log, self.now = store, chain, log, now
+        self.hist = WalletHistory(store, rpc=None, now=now, enabled=False)
+        self.calls = 0
+
+    def rpc(self, method: str, params: list, cache: bool = True):
+        before = self.c.calls
+        res = self.c.rpc(method, params, cache=cache).get("result")
+        if self.c.calls > before:
+            self.calls += 1
+            self.s.usage(WORKER, method, res)
+        return res
+
+    # ------------------------------------------------------------ signatures (Gate B tables)
+    def page_all(self, wallet: str, max_pages: int = 50, label: str = "seed") -> dict:
+        """Every signature of `wallet`, newest first, 1000 a page until the end or max_pages. Resumes from the stored
+        cursor; a finished wallet is not paged again."""
+        self.s.x("INSERT OR IGNORE INTO wallets (wallet, cohort, source, label, priority, added) VALUES (?,?,?,?,?,?)",
+                 (wallet, "SEED", "trace_seed", label, 9, self.now()))
+        q = (self.s.q("SELECT * FROM wallet_queue WHERE wallet=?", (wallet,)) or [None])[0]
+        if q and q["coverage"] == "full":
+            return q
+        if not q:
+            self.s.x("INSERT INTO wallet_queue (wallet, priority, state, updated) VALUES (?,?,?,?)", (wallet, 9, "seed", self.now()))
+            q = self.s.q("SELECT * FROM wallet_queue WHERE wallet=?", (wallet,))[0]
+        pages, before, total = q["pages"] or 0, q["before_sig"], q["sigs"] or 0
+        newest = q["newest_sig"]
+        while pages < max_pages:
+            opts = {"limit": 1000}
+            if before:
+                opts["before"] = before
+            pg = self.rpc("getSignaturesForAddress", [wallet, opts], cache=bool(before)) or []
+            pages += 1
+            total += len(pg)
+            for x in pg:
+                self.s.x("INSERT OR IGNORE INTO wallet_sigs (wallet, sig, block_time, err) VALUES (?,?,?,?)",
+                         (wallet, x["signature"], x.get("blockTime"), 0 if x.get("err") is None else 1))
+            upd = {"pages": pages, "sigs": total, "updated": self.now(), "state": "seed"}
+            if pg:
+                before = pg[-1]["signature"]
+                upd.update(before_sig=before, oldest_ts=pg[-1].get("blockTime"))
+                if not newest:
+                    newest = pg[0]["signature"]
+                    upd.update(newest_sig=newest, newest_ts=pg[0].get("blockTime"))
+            if len(pg) < 1000:
+                upd["coverage"] = "full"
+            else:
+                upd["coverage"] = f"partial ({pages} trang x 1000)"
+            cols = ", ".join(f"{k}=?" for k in upd)
+            self.s.x(f"UPDATE wallet_queue SET {cols} WHERE wallet=?", (*upd.values(), wallet))
+            if len(pg) < 1000:
+                break
+        q = self.s.q("SELECT * FROM wallet_queue WHERE wallet=?", (wallet,))[0]
+        if q["coverage"] != "full":
+            self.s.open_gap("wallet", wallet, q["before_sig"], None, f"seed: dừng ở trần {max_pages} trang", note="cũ hơn chưa đọc")
+        return q
+
+    def sigs_of(self, address: str, max_pages: int = 20) -> list[dict]:
+        """Signatures of any account (a token account): not stored as a wallet, returned oldest first."""
+        out, before = [], None
+        for _ in range(max_pages):
+            opts = {"limit": 1000}
+            if before:
+                opts["before"] = before
+            pg = self.rpc("getSignaturesForAddress", [address, opts], cache=bool(before)) or []
+            out += pg
+            if len(pg) < 1000:
+                break
+            before = pg[-1]["signature"]
+        return list(reversed(out))
+
+    # ------------------------------------------------------------ jobs and reading
+    def job(self, root: str, note: str) -> dict:
+        t = self.now()
+        old = self.s.q("SELECT * FROM trace_job WHERE root=? AND version=? ORDER BY id DESC LIMIT 1", (root, self.VERSION))
+        if old:
+            return old[0]
+        with self.s.lock:
+            cur = self.s.db.execute(
+                "INSERT INTO trace_job (root, hops, direction, min_sol, sigs, max_nodes, call_cap, status, note, created, updated, version) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (root, 1, "both", 0.0, 0, 10_000, 0, "seed", note, t, t, self.VERSION))
+            jid = cur.lastrowid
+            self.s.db.execute("INSERT INTO trace_node (job, wallet, hop, state, updated) VALUES (?,?,0,'reading',?)", (jid, root, t))
+            self.s.db.commit()
+        return self.s.q("SELECT * FROM trace_job WHERE id=?", (jid,))[0]
+
+    def tx(self, sig: str) -> dict | None:
+        tx = self.rpc("getTransaction", [sig, TXP])
+        if tx:
+            save_evidence(self.s, evidence(tx, "helius"), self.now)
+        return tx
+
+    def read(self, job: dict, wallet: str, sigs: list[str]) -> int:
+        n_flows = n_tx = 0
+        for sig in sigs:
+            done = self.s.q("SELECT parsed FROM wallet_sigs WHERE wallet=? AND sig=?", (wallet, sig))
+            tx = self.tx(sig)
+            if not tx:
+                self.s.open_gap("seed-tx", wallet, sig, None, "getTransaction không trả kết quả")
+                continue
+            n_tx += 1
+            self.hist.ingest(wallet, tx)
+            if done:
+                self.s.x("UPDATE wallet_sigs SET parsed=1 WHERE wallet=? AND sig=?", (wallet, sig))
+            for f in flows(tx, wallet):
+                self.s.add_edge(f["src"], f["dst"], f["asset"], f["amount"], tx.get("blockTime"), sig, "trace")
+                n_flows += 1
+                other = f["dst"] if f["dir"] == "out" else f["src"]
+                if on_curve(other):
+                    self.s.x("INSERT OR IGNORE INTO trace_node (job, wallet, hop, via, via_sig, state, updated) VALUES (?,?,?,?,?,?,?)",
+                             (job["id"], other, 1, wallet, sig, "skipped" if is_service(other) else "leaf", self.now()))
+        self.s.x("UPDATE trace_node SET tx_read=tx_read+?, flows=flows+?, sigs_read=sigs_read+?, updated=? WHERE job=? AND wallet=?",
+                 (n_tx, n_flows, len(sigs), self.now(), job["id"], wallet))
+        return n_tx
+
+    def close(self, job: dict, wallet: str, reason: str) -> None:
+        q = (self.s.q("SELECT * FROM wallet_queue WHERE wallet=?", (wallet,)) or [{}])[0]
+        self.s.x("UPDATE trace_node SET state='done', reason=?, oldest_ts=?, newest_ts=?, updated=? WHERE job=? AND wallet=?",
+                 (reason, q.get("oldest_ts"), q.get("newest_ts"), self.now(), job["id"], wallet))
+        self.s.x("UPDATE trace_job SET status='done', calls=?, updated=? WHERE id=?",
+                 (self.s.q("SELECT COALESCE(SUM(calls),0) n FROM rpc_usage WHERE worker=?", (WORKER,))[0]["n"], self.now(), job["id"]))
+
+    def stored_sigs(self, wallet: str) -> list[dict]:
+        return self.s.q("SELECT sig, block_time FROM wallet_sigs WHERE wallet=? AND err=0 ORDER BY block_time, sig", (wallet,))
+
+    def mint_info(self, mint: str) -> dict:
+        v = (self.rpc("getAccountInfo", [mint, {"encoding": "jsonParsed"}], cache=False) or {}).get("value") or {}
+        info = ((v.get("data") or {}).get("parsed") or {}).get("info") or {} if isinstance(v.get("data"), dict) else {}
+        return {"exists": bool(v), "program": v.get("owner"), "mint_authority": info.get("mintAuthority"),
+                "freeze_authority": info.get("freezeAuthority"), "supply": info.get("supply"), "decimals": info.get("decimals"),
+                "is_mint": bool(info) and "supply" in info}
+
+    # ------------------------------------------------------------ the plan of a list
+    def full(self, wallet: str, note: str, max_sigs: int = 3000) -> dict:
+        """A small wallet: every signature and every transaction."""
+        job = self.job(wallet, note)
+        q = self.page_all(wallet, max_pages=max(1, max_sigs // 1000 + 1))
+        if (q["sigs"] or 0) > max_sigs:
+            self.close(job, wallet, f"{q['sigs']} chữ ký: quá {max_sigs}, chỉ đọc có mục tiêu")
+            return {"wallet": wallet, "sigs": q["sigs"], "read": 0, "coverage": q["coverage"]}
+        todo = [r["sig"] for r in self.stored_sigs(wallet)]
+        n = self.read(job, wallet, todo)
+        self.close(job, wallet, f"đọc đủ {n}/{len(todo)} giao dịch (coverage {q['coverage']})")
+        return {"wallet": wallet, "sigs": q["sigs"], "read": n, "coverage": q["coverage"], "oldest_ts": q["oldest_ts"], "newest_ts": q["newest_ts"]}
+
+    def targeted(self, wallet: str, note: str, mints: list[str], extra_sigs: list[str] = (), window: int = 30,
+                 max_pages: int = 300, oldest: int = 25) -> dict:
+        """A busy wallet: all signatures paged (counts, span), then only: its token account history of each mint
+        (every buy / sell / transfer of that coin), `window` transactions before its first and after its last
+        transaction of those coins (funding before the buy, where the SOL went after the sell), its `oldest` first
+        transactions when the history is complete (initial funding), and extra_sigs."""
+        from insiders.pnl import ata
+        job = self.job(wallet, note)
+        q = self.page_all(wallet, max_pages=max_pages)
+        per_mint, coin_sigs, groups = {}, [], []
+        for m in mints:
+            mi = self.mint_info(m)
+            acct = ata(wallet, m, mi["program"] or "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA")
+            ss = [x for x in self.sigs_of(acct) if x.get("err") is None]
+            per_mint[m] = {"token_account": acct, "program": mi["program"], "sigs": len(ss),
+                           "first_ts": ss[0].get("blockTime") if ss else None, "last_ts": ss[-1].get("blockTime") if ss else None}
+            coin_sigs += [x["signature"] for x in ss]
+            groups.append([x["signature"] for x in ss])
+        groups += [[x] for x in extra_sigs]
+        allsig = self.stored_sigs(wallet)
+        order = {r["sig"]: i for i, r in enumerate(allsig)}
+        win = []
+        for g in groups:                                 # per coin: before its first and after its last transaction
+            idx = [order[x] for x in g if x in order]
+            if idx:
+                lo, hi = min(idx), max(idx)
+                win += [r["sig"] for r in allsig[max(0, lo - window):lo]] + [r["sig"] for r in allsig[hi + 1:hi + 1 + window]]
+        if q["coverage"] == "full":                     # the wallet's first transactions: where its first SOL came from
+            win += [r["sig"] for r in allsig[:oldest]]
+        win = list(dict.fromkeys(win))
+        todo = list(dict.fromkeys(list(extra_sigs) + coin_sigs + win))
+        n = self.read(job, wallet, todo)
+        self.close(job, wallet, f"có mục tiêu: {len(coin_sigs)} giao dịch token, {len(win)} giao dịch quanh mốc, "
+                                f"{len(extra_sigs)} chữ ký chỉ định; tổng chữ ký ví {q['sigs']} (coverage {q['coverage']})")
+        return {"wallet": wallet, "sigs": q["sigs"], "coverage": q["coverage"], "oldest_ts": q["oldest_ts"], "newest_ts": q["newest_ts"],
+                "per_mint": per_mint, "read": n, "window": len(win)}
+
+    def early(self, mint: str, n: int = 200, max_pages: int = 150) -> dict:
+        """The first `n` transactions of a coin (all its signatures paged back to the create): evidence rows, so the
+        early buyers' full addresses are on record (abbreviated identifiers resolve against them), and the trades of
+        every listed wallet among them."""
+        sigs, before, pages = [], None, 0
+        while pages < max_pages:
+            opts = {"limit": 1000}
+            if before:
+                opts["before"] = before
+            pg = self.rpc("getSignaturesForAddress", [mint, opts], cache=bool(before)) or []
+            pages += 1
+            sigs += pg
+            if len(pg) < 1000:
+                break
+            before = pg[-1]["signature"]
+        complete = pages < max_pages or len(sigs) % 1000 != 0
+        first = [x for x in reversed(sigs) if x.get("err") is None][:n]
+        seeds = {r["ref"] for r in self.s.q("SELECT ref FROM trace_seed WHERE kind='wallet' AND status IN ('SEED','RESOLVED')")} | \
+                {r["resolved"] for r in self.s.q("SELECT resolved FROM trace_seed WHERE resolved IS NOT NULL")}
+        buyers = set()
+        for x in first:
+            tx = self.tx(x["signature"])
+            if not tx:
+                continue
+            ev = evidence(tx, "helius")
+            for t in ev["token_transfers"]:
+                if t["destination_owner"]:
+                    buyers.add(t["destination_owner"])
+            for w in seeds & set(ev["account_keys"]):
+                self.hist.ingest(w, tx)
+        return {"mint": mint, "signatures": len(sigs), "pages": pages, "reached_create": complete,
+                "read": len(first), "first_ts": first[0].get("blockTime") if first else None,
+                "last_ts": first[-1].get("blockTime") if first else None, "token_receivers": len(buyers)}
 
 
 if __name__ == "__main__":

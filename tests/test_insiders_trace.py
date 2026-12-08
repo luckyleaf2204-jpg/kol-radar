@@ -78,8 +78,13 @@ def verify_flow(f) -> bool:
         ins = list(tx["transaction"]["message"]["instructions"])
         for inner in meta.get("innerInstructions") or []:
             ins += inner["instructions"]
+        pre = dict(zip([k["pubkey"] for k in tx["transaction"]["message"]["accountKeys"]], meta["preBalances"]))
         for i in ins:
             p = i.get("parsed")
+            if isinstance(p, dict) and p.get("type") == "closeAccount":
+                info = p["info"]
+                if info.get("owner") == f["src"] and info.get("destination") == f["dst"] and pre.get(info.get("account")) == lam:
+                    return True
             if isinstance(p, dict) and p.get("type") in ("transfer", "createAccount", "transferWithSeed"):
                 info = p["info"]
                 if info.get("source") == f["src"] and (info.get("destination") or info.get("newAccount")) == f["dst"] \
@@ -141,6 +146,17 @@ def test_flows_fee_paid_for_another_signer():
     tx["transaction"]["message"]["accountKeys"][1]["signer"] = True
     assert TR.flows(tx, B) == [{"src": A, "dst": B, "asset": "FEE", "amount": 5e-06, "dir": "in"}]
     assert TR.flows(tx, A) == [{"src": A, "dst": B, "asset": "FEE", "amount": 5e-06, "dir": "out"}]
+
+
+def test_flows_close_account_to_another_wallet():
+    acct = "G3TUPJjyjzowExMJZi1iaJbvNJNaRtp5yRu7aH7NKFEq"
+    tx = _tx(ins=[{"program": "spl-token", "parsed": {"type": "closeAccount", "info": {"account": acct, "destination": B, "owner": A}}}],
+             keys=(A, acct, B))
+    tx["meta"]["preBalances"] = [10**9, 2_039_280, 0]
+    assert TR.flows(tx, B) == [{"src": A, "dst": B, "asset": "SOL", "amount": 0.00203928, "dir": "in", "via": "closeAccount"}]
+    assert TR.flows(tx, A)[0]["dir"] == "out"
+    ev = TR.evidence(tx, "test")
+    assert ev["system_transfers"][0]["type"] == "closeAccount" and ev["system_transfers"][0]["lamports"] == 2_039_280
 
 
 def test_flows_failed_tx_moves_nothing():
@@ -310,3 +326,44 @@ def test_trace_api(tmp_path):
     assert site.trace_get(tr, "/api/insiders/trace/job", "/x?id=99")[0] == 404
     assert site.trace_get(tr, "/api/insiders/trace/jobs", f"/x?wallet={A}")[1]["jobs"][0]["root"] == A
     assert tr.s.q("SELECT kind FROM edges")[0]["kind"] == "trace"            # the existing edges table, no new one
+
+
+# ---------------------------------------------------------------------------------------------------- seed lists
+def test_seed_list_loads_full_and_abbreviated(tmp_path):
+    st = Store(tmp_path / "t.db")
+    r = TR.load_seeds(st, ROOT / "insiders" / "trace_seed" / "seed_2026-12-08.json")
+    rows = {(x["ref"], x["kind"]): x for x in st.q("SELECT * FROM trace_seed")}
+    assert r["rows"] == len(rows) and r["inserted"] == r["rows"]
+    assert rows[("4Yy3xBZnJfhkmFAcV6hgdjWgkkc9oCoWEtcUiXNq5AeY", "wallet")]["status"] == "SEED"
+    assert rows[("BYTN…isqb", "wallet")]["status"] == "INCOMPLETE"        # abbreviated: kept, never sent to the RPC
+    assert rows[("COIN5:?", "mint")]["status"] == "UNVERIFIED"            # the fifth coin: no mint invented
+    assert rows[("5vdVY32…", "signature")]["status"] == "INCOMPLETE"
+    assert TR.load_seeds(st, ROOT / "insiders" / "trace_seed" / "seed_2026-12-08.json")["inserted"] == 0   # idempotent
+
+
+def test_resolve_only_a_unique_match(tmp_path):
+    st = Store(tmp_path / "t.db")
+    R = "5uGbn3xfFEgmy3qhLmXPUGeBQee8hwTuAnHCktTfFRXC"                     # only in the research pool
+    for ref in ("3kxc…YfG5", "HHLz…FSjZ", "5uGb…FRXC", "Zzzz…zzzz"):
+        st.x("INSERT INTO trace_seed (ref, kind, coin, role, status) VALUES (?, 'wallet', '', '', 'INCOMPLETE')", (ref,))
+    st.add_edge(A, B, "SOL", 1.0, 100, "SIG1", "trace")
+    st.add_edge("HHLzAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFSjZ", C, "SOL", 1.0, 100, "SIG2", "trace")   # a look-alike
+    out = TR.resolve_abbreviations(st, {R: "result.json"})
+    got = {x["ref"]: x for x in out}
+    assert got["3kxc…YfG5"]["resolved"] == A and got["3kxc…YfG5"]["evidence_sig"] == "SIG1"
+    assert "HHLz…FSjZ" not in got                                          # two candidates: left INCOMPLETE
+    row = st.q("SELECT status, note FROM trace_seed WHERE ref='HHLz…FSjZ'")[0]
+    assert row["status"] == "INCOMPLETE" and "2 ứng viên" in row["note"]
+    assert got["3kxc…YfG5"]["via"] == "on-chain"
+    assert got["5uGb…FRXC"]["via"] == "research" and got["5uGb…FRXC"]["resolved"] == R   # only in the research files
+    assert "chưa đọc giao dịch gốc" in st.q("SELECT note FROM trace_seed WHERE ref='5uGb…FRXC'")[0]["note"]
+    assert st.q("SELECT status FROM trace_seed WHERE ref='Zzzz…zzzz'")[0]["status"] == "INCOMPLETE"
+
+
+def test_evidence_row_keeps_payer_signers_and_transfers():
+    tx = _tx(ins=[_sys(A, B, 1_500_000_000)], keys=(A, B), pre=[_tb(A, MINT, 5_000_000)], post=[_tb(A, MINT, 4_000_000)])
+    tx["meta"]["preBalances"], tx["meta"]["postBalances"] = [3 * 10**9, 0], [3 * 10**9 - 1_500_005_000, 1_500_000_000]
+    ev = TR.evidence(tx, "helius")
+    assert ev["fee_payer"] == A and ev["signers"] == [A] and ev["account_keys"] == [A, B]
+    assert ev["system_transfers"][0]["lamports"] == 1_500_000_000 and ev["verification"] == "RAW_RPC_VERIFIED"
+    assert {x["account"]: x["delta_sol"] for x in ev["sol_changes"]} == {A: -1.500005, B: 1.5}

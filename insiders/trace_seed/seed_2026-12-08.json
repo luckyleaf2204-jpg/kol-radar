@@ -1,0 +1,61 @@
+{
+ "source": "Danh_sach_vi_onchain_SQI_COGE_SCINU_QBTC.docx (08/12/2026) – seed list, not verified data",
+ "prefer_before": "2026-08-01T00:00:00Z",
+ "coins": [
+  {"symbol": "SQI", "mint": "9NrYqxtu8iunrtYABoKnYvqX3zxKziVrkBquCmm8pump", "status": "USER_GIVEN", "creator": "5ajxRUwJV3ATJSXjQ43xjyqiZekUwovBfz5upx426KKW"},
+  {"symbol": "COGE", "mint": "BRf3SXRk8BdXmBZDJfKyEhbYmqBVf8843ctEMcD4pump", "status": "USER_GIVEN", "creator": "HceTsPi84Q6Rv6fbJrFQRt4kAiKtiYfbs92oBs6Wew8x"},
+  {"symbol": "SCINU", "mint": "GHWEB3FsfqDbNBt9QxVU7kXkUh1cX7kFk5NVDkgApump", "status": "USER_GIVEN", "creator": "951e3tf9bNCuY2nrN54fq3BPEZC2ejc8DWQ1iwqFDP6W"},
+  {"symbol": "QBTC", "mint": "HuY8cSA6utZPU3LobnnbHyJFqcRSQpB5nJVoYTyRpump", "status": "CANDIDATE", "creator": "ZXezTa6K1KEtbZwodqu6ScPWraVVdu1Y1AjotR5se5p",
+   "create_sig": "5PcfywAJ82bfcUkeNBZz1F27n6QqfnFfQZLW3MEgSi7WvKfNYBMzCMb2wLT1RUTVj1pcktSUGbR3YhBxWaS3srX9"},
+  {"symbol": "COIN5", "mint": null, "status": "UNVERIFIED", "creator": null, "note": "Coin thứ năm: không tự điền mint"}
+ ],
+ "wallets": [
+  {"ref": "4Yy3xBZnJfhkmFAcV6hgdjWgkkc9oCoWEtcUiXNq5AeY", "coin": "SQI+SCINU", "role": "trader giao nhau", "priority": "P0"},
+  {"ref": "5ajxRUwJV3ATJSXjQ43xjyqiZekUwovBfz5upx426KKW", "coin": "SQI", "role": "deployer", "priority": "P1"},
+  {"ref": "HceTsPi84Q6Rv6fbJrFQRt4kAiKtiYfbs92oBs6Wew8x", "coin": "COGE", "role": "deployer", "priority": "P1"},
+  {"ref": "951e3tf9bNCuY2nrN54fq3BPEZC2ejc8DWQ1iwqFDP6W", "coin": "SCINU", "role": "deployer", "priority": "P1"},
+  {"ref": "ZXezTa6K1KEtbZwodqu6ScPWraVVdu1Y1AjotR5se5p", "coin": "QBTC", "role": "creator / deployer", "priority": "P1"},
+  {"ref": "BYTN…isqb", "coin": "COGE", "role": "ví liên quan", "priority": "P2"},
+  {"ref": "Ahkt…PxTa", "coin": "COGE", "role": "ví liên quan", "priority": "P2"},
+  {"ref": "8dPa…fAkg", "coin": "COGE", "role": "ví liên quan", "priority": "P2"},
+  {"ref": "F2Cp…8G6t", "coin": "SQI", "role": "ví liên quan", "priority": "P2"},
+  {"ref": "52ps…5CJ3", "coin": "SQI", "role": "ví liên quan", "priority": "P2"},
+  {"ref": "BCRLLq…SmWP", "coin": "COGE", "role": "funding (~140 SOL cho deployer, chưa raw-verified)", "priority": "P3"},
+  {"ref": "2ojv…HG8S", "coin": "*", "role": "funding hub nghi vấn", "priority": "P3"},
+  {"ref": "5tzF…uAi9", "coin": "*", "role": "funding hub nghi vấn", "priority": "P3"},
+  {"ref": "ELSX…gnTy", "coin": "COGE", "role": "nhánh funding cũ", "priority": "P3"},
+  {"ref": "F5XZ…KxJc", "coin": "COGE", "role": "nhánh funding cũ", "priority": "P3"},
+  {"ref": "CKeF…2XTA", "coin": "COGE", "role": "nhánh funding cũ", "priority": "P3"},
+  {"ref": "CDUC…6B1m", "coin": "SCINU", "role": "nguồn cấp vốn (báo cáo cũ)", "priority": "P3"},
+  {"ref": "6tck…LoDQ", "coin": "SCINU", "role": "nguồn cấp vốn (báo cáo cũ)", "priority": "P3"},
+  {"ref": "4sWS…7VgL", "coin": "QBTC", "role": "cấp ~0,1924 SOL (báo cáo cũ)", "priority": "P3"},
+  {"ref": "55xY12jLrCdNc1SaeLT4wFJnaQmo1Z22u6r8on7Q45sC", "coin": "QBTC", "role": "nguồn funding được nêu", "priority": "P3"},
+  {"ref": "CuCApcakpKR5c2a2JnqYqmiKBNeiDhx2R6QccX4DeMfy", "coin": "CTk", "role": "ví nhận/cấp vốn nhánh CTk", "priority": "P3"},
+  {"ref": "CTkRmh5gPHpGfL9ovZBzmfdzU5aiqENLmtV84d52SDct", "coin": "CTk", "role": "holder / phân phối token", "priority": "P3"},
+  {"ref": "93su…QGx", "coin": "CTk", "role": "nguồn khác nhánh CTk", "priority": "P3"},
+  {"ref": "8TX9…", "coin": "CTk", "role": "nguồn khác nhánh CTk (chỉ có tiền tố)", "priority": "P3"},
+  {"ref": "CuCAZh…EgeMfy", "coin": "CTk", "role": "nguồn khác nhánh CTk (ghi chú cũ không thống nhất)", "priority": "P3"}
+ ],
+ "signatures": [
+  {"ref": "5vdVY32…", "coin": "COGE", "date": "16/11/2026", "claim": "BCRLLq…SmWP → deployer COGE; ~140 SOL"},
+  {"ref": "5PcfywAJ82bfcUkeNBZz1F27n6QqfnFfQZLW3MEgSi7WvKfNYBMzCMb2wLT1RUTVj1pcktSUGbR3YhBxWaS3srX9", "coin": "QBTC", "date": "05/12/2026", "claim": "create; creator mua ~86.067926047 SOL"},
+  {"ref": "tNbDSy…", "coin": "COGE", "date": "25/12/2024", "claim": "ví Binance-tagged → BYTN…; ~0.09811511 SOL"},
+  {"ref": "3Gxo5v…", "coin": "COGE", "date": "24/02/2025", "claim": "ví Binance-tagged → 8dPa…; ~0.10503374 SOL"},
+  {"ref": "4v16o…", "coin": "COGE", "date": "23/11/2026", "claim": "nhánh 8pFS… / BhDT…; ~1 SOL"},
+  {"ref": "2vPr8B…", "coin": "CTk", "date": "20/06/2026", "claim": "93su…QGx → CTk; ~0.433715573 SOL"},
+  {"ref": "5X9xt…", "coin": "CTk", "date": "20/06/2026", "claim": "CuCApc…DeMfy → CTk; ~119.343448690 SOL"},
+  {"ref": "21UKt…", "coin": "CTk", "date": "20/06/2026", "claim": "CuCAZh…EgeMfy → CTk; ~0.000010 SOL"}
+ ],
+ "candidate_mints": [
+  {"symbol": "GROKIA", "mint": "3cL47ohWa2HApLYKtqPsqkjaxJ6HLvT5Ri1KvWdXpump"},
+  {"symbol": "GTASZN", "mint": "A4jXnWk1rDRDth6HmDASi45c89n1AguTHivAQPTVpump"},
+  {"symbol": "QCHAN", "mint": "BsdVq2Ycmk2qAYbazCJ29itaedRxkw6pvSqTTXfKpump"},
+  {"symbol": "MONEY", "mint": "DeACAbp2GMzapB6Z2K8qdkTZupmNbKc6EZx9bnbCpump"},
+  {"symbol": "LEMON", "mint": "CuQUeUa6YbSSK52PTaL8eok8c1hrG6qyuyJyovmapump"},
+  {"symbol": "qrBTC", "mint": "DfXxGVgxPz2gLP4cya65bLNRVC2WSBXsGCeRYYiDpump"},
+  {"symbol": "QI", "mint": "9xtn8md2dUVnbweTHaVGAD2TyNUayHDKHugv6H9npump"},
+  {"symbol": "BABYCATE", "mint": "A3HJQbuBSnh4hbR9QkaJnALrs9opMNoaRsGNmhMi9spY"},
+  {"symbol": "Agency", "mint": "7jnMCGsPPwAhK4xxmXEbbNemneGmHmabfCVT1ijwqiyy"},
+  {"symbol": "PUMPCAT", "mint": "DFQHUegJWE29Xu3BUxPezqi77uyHURRyxJpdtyvLpump", "creator": "AeghzAkBRkNRRLR5iN1yeF1EykvQ1LNyTyAgipjJTZDY"}
+ ]
+}
