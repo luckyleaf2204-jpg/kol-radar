@@ -45,10 +45,11 @@ STATIC = {"/": ("live/index.html", "text/html; charset=utf-8"), "/index.html": (
 
 
 def asset_version() -> str:
-    """Cache-busting tag for the page's own assets (changes whenever app.js / styles.css change)."""
+    """Cache-busting tag for the pages' own assets: changes whenever any of them changes (the New Coins / Early pages too;
+    it used to hash only the old dashboard's app.js / styles.css, so a browser kept an old live.js)."""
     import hashlib
     h = hashlib.sha1()
-    for n in ("app.js", "styles.css"):
+    for n in ("app.js", "styles.css", "live/live.js", "live/live.css", "live/index.html", "early/early.js", "early/early.css"):
         try:
             h.update((PAGE / n).read_bytes())
         except OSError:
@@ -152,6 +153,10 @@ def make_handler(svc: InsiderService, access_code: str | None, health: dict, cal
             path = self.path.split("?", 1)[0]
             if path == "/healthz":                           # counts only: no address, no alert content
                 h = dict(health)
+                h["proc"] = {**proc_mem(), "started": round(_START), "uptime_s": round(time.time() - _START),
+                             "previous_run": getattr(esm, "previous_run", None) if esm is not None else None}
+                if (health.get("storage") or {}).get("state_dir"):    # disk numbers now, not at start (G0 watch)
+                    h["storage"] = {**health["storage"], **disk(Path(health["storage"]["state_dir"]))}
                 w = getattr(svc, "watcher", None)
                 if w is not None:
                     h["watch_polls"] = w.state.get("polls", 0)
@@ -211,8 +216,21 @@ def make_handler(svc: InsiderService, access_code: str | None, health: dict, cal
                 if nc is not None:                            # New Coins LIVE: counts only
                     m = nc[0].metrics()
                     h["newcoins"] = {"connected": nc[1].stat["connected"], "msgs": nc[1].stat["msgs"], "reconnects": nc[1].stat["reconnects"],
-                                     **{k: m[k] for k in ("creates", "trades_tracked", "active_coins", "queue", "dropped", "signals",
-                                                          "discovery_latency_s", "signal_latency_s", "smart_watchlist")}}
+                                     **{k: m.get(k) for k in ("creates", "trades_tracked", "active_coins", "queue", "dropped", "signals",
+                                                              "discovery_latency_s", "signal_latency_s", "smart_watchlist", "smart_v2",
+                                                              "wal_checkpoint")}}
+                if nc is not None and getattr(nc[0], "balances", None):  # watched wallets' balances: counts only
+                    h["balances"] = nc[0].balances.stat
+                if esm is not None and getattr(esm, "seed_info", None):   # research seed: version + import counts only
+                    h["esm_seed"] = {**esm.seed_info, "coin_requests": esm.q(
+                        "SELECT COUNT(*) AS n FROM esm_pending_mint WHERE status IN ('REQUESTED', 'RUNNING')")[0]["n"]}
+                    wk = getattr(esm, "worker", None)                # tracing worker: on / off, calls today, queue states
+                    h["esm_worker"] = {"on": wk is not None, **({"calls_today": wk.calls_today(), **wk.stat,
+                                       "rpc": {**wk.router.stat, "helius_today": wk.router.helius_today(),
+                                               "helius_max_day": __import__("insiders.esm_worker", fromlist=["x"]).HELIUS_MAX_DAY}
+                                       if getattr(wk, "router", None) else None,
+                                       "queue": {r["state"]: r["n"] for r in esm.q("SELECT state, COUNT(*) AS n FROM esm_queue GROUP BY state")}}
+                                       if wk is not None else {})}
                 if callers is not None:                       # Smart Caller Hunter: counts only
                     h["callers"] = callers.health()
                 return self._json(200, h)
@@ -316,6 +334,15 @@ def make_handler(svc: InsiderService, access_code: str | None, health: dict, cal
                 from urllib.parse import urlsplit
                 res = callers.post(path, urlsplit(self.path).query, body)
                 return self._json(*res) if res else self._json(404, {"error": "route"})
+            if path == "/api/nc/request":                     # "Thêm coin": queued for the research pipeline
+                return self._json(*nc_request(esm, body))
+            if path == "/api/nc/watch":                       # "Thêm ví": a wallet watched from now on
+                return self._json(*nc_watch(esm, body, nc))
+            if path == "/api/nc/import":                      # "Nhập dữ liệu ví": an export of another instance
+                if n > 262144:                                 # a large file: read the rest of it (64 MB at most)
+                    body += self.rfile.read(min(n, 64 * 1024 * 1024) - len(body))
+                    self.close_connection = n > 64 * 1024 * 1024
+                return self._json(*import_watch(esm, body, nc))
             if path == "/api/insiders/pause":                 # "Tạm dừng" / "Bật lại quét" (?on=1 pause | ?on=0 resume)
                 from urllib.parse import parse_qs, urlsplit
                 v = getattr(getattr(svc, "watcher", None), "vip", None)
@@ -412,10 +439,115 @@ def nc_get(nc, store, path: str, raw: str) -> tuple[int, object]:
             limit = max(1, min(1000, int(q.get("limit") or 400)))
         except ValueError:
             return 400, {"error": "number"}
-        return 200, {"coins": N.coins(st, age, limit), "now": time.time(), "sol_usd": eng.sol_usd if eng else None}
+        return 200, {"coins": N.coins(st, age, limit, eng.book if eng else None), "now": time.time(), "sol_usd": eng.sol_usd if eng else None}
     if name == "report":
         from insiders.nc_report import report
         return 200, report(st)
+    if name == "wallets":                                       # the ONE watchlist file + what each wallet bought live (24 h)
+        from insiders.esm import load_wallet_db
+        db = load_wallet_db() or {"wallets": {}}
+        ids = list(db["wallets"])                              # by wallet: the (wallet, t) index, not a scan of nc_trade
+        live = {}
+        for i in range(0, len(ids), 500):
+            part = ids[i:i + 500]
+            live.update({r["wallet"]: r for r in st.q(f"SELECT wallet, COUNT(DISTINCT mint) AS coins, MAX(t) AS last_t FROM nc_trade "
+                                                      f"WHERE wallet IN ({','.join('?' * len(part))}) AND t >= ? AND smart=1 AND buy=1 "
+                                                      "GROUP BY wallet", (*part, time.time() - 86400))})
+        ws = [{"wallet": w, "sources": e.get("sources") or [], "cohort": e.get("cohort"), "label": e.get("cohort_label"),
+               "early_coins": e.get("early_coins") or [], "max_buy_sol": e.get("max_buy_sol"), "independence": e.get("independence"),
+               "added": e.get("added"), "coins_24h": (live.get(w) or {}).get("coins", 0), "last_buy": (live.get(w) or {}).get("last_t")}
+              for w, e in db["wallets"].items()]
+        auto = {w: e for w, e in N.auto_wallets(st).items() if w not in db["wallets"]}   # traced by the server worker
+        if auto:
+            q2 = ",".join("?" * len(auto))
+            live.update({r["wallet"]: r for r in st.q(f"SELECT wallet, COUNT(DISTINCT mint) AS coins, MAX(t) AS last_t FROM nc_trade "
+                                                      f"WHERE wallet IN ({q2}) AND t >= ? AND smart=1 AND buy=1 GROUP BY wallet",
+                                                      (*auto, time.time() - 86400))})
+        ws += [{"wallet": w, "sources": e["sources"], "cohort": None, "label": "tự truy vết trên server", "early_coins": e["early_coins"],
+                "max_buy_sol": e["max_buy_sol"], "independence": e["independence"], "added": None,
+                "coins_24h": (live.get(w) or {}).get("coins", 0), "last_buy": (live.get(w) or {}).get("last_t")} for w, e in auto.items()]
+        manual = [r for r in st.q("SELECT wallet, evidence, added FROM esm_flag WHERE flag='WATCH' AND ref='manual'") if r["wallet"] not in db["wallets"]]
+        ws += [{"wallet": r["wallet"], "sources": ["manual"], "cohort": None, "label": (json.loads(r["evidence"] or "{}") or {}).get("label") or "thêm tay",
+                "early_coins": [], "max_buy_sol": None, "independence": (eng.book.independence(r["wallet"]) if eng else "INSUFFICIENT_DATA"),
+                "added": time.strftime("%Y-%m-%d", time.gmtime(r["added"] or 0)), "coins_24h": 0, "last_buy": None} for r in manual]
+        by = dict(db.get("by_source") or {})
+        if auto:
+            by["auto"] = len(auto)
+        if manual:
+            by["manual"] = len(manual)
+        try:
+            days = max(1, min(90, int(q.get("days") or 7)))
+        except ValueError:
+            days = 7
+        act: dict[str, dict] = {}
+        ids_all = [x["wallet"] for x in ws]
+        for i in range(0, len(ids_all), 500):                    # watched trades are kept (smart=1): buys >= 1 SOL, every sell
+            part = ids_all[i:i + 500]
+            for r in st.q(f"SELECT wallet, SUM(CASE WHEN buy=1 THEN sol ELSE 0 END) AS bought, SUM(CASE WHEN buy=0 THEN sol ELSE 0 END) AS sold, "
+                          f"COUNT(DISTINCT mint) AS coins, MAX(t) AS last_t FROM nc_trade WHERE wallet IN ({','.join('?' * len(part))}) "
+                          f"AND smart=1 AND t >= ? GROUP BY wallet", (*part, time.time() - days * 86400)):
+                act[r["wallet"]] = r
+            for r in st.q(f"SELECT wallet, MAX(t) AS last_t FROM nc_trade WHERE wallet IN ({','.join('?' * len(part))}) GROUP BY wallet", part):
+                act.setdefault(r["wallet"], {})["last_any"] = r["last_t"]
+        links: dict[str, int] = {}
+        for r in st.q("SELECT a, b FROM esm_link WHERE strength='STRONG'"):
+            links[r["a"]] = links.get(r["a"], 0) + 1
+            links[r["b"]] = links.get(r["b"], 0) + 1
+        bal = getattr(eng, "balances", None) if eng else None
+        from insiders.scan import on_curve
+        for x in ws:
+            a = act.get(x["wallet"]) or {}
+            x.update(bought=round(a.get("bought") or 0, 3), sold=round(a.get("sold") or 0, 3), coins_period=a.get("coins") or 0,
+                     last_trade=a.get("last_any") or a.get("last_t"), links=links.get(x["wallet"], 0), program=not on_curve(x["wallet"]),
+                     balance=bal.get(x["wallet"]) if bal else {"status": "off", "sol": None, "usd": None, "t": None})
+        return 200, {"count": len(ws), "watching": len(eng.book.smart) if eng else None, "by_source": by, "days": days,
+                     "balances": dict(bal.stat) if bal else None, "sol_usd": eng.sol_usd if eng else None,
+                     "coins": db.get("coins") or {}, "rules": db.get("rules"), "updated": db.get("updated"),
+                     "min_live_sol": N.SMART_MIN_LIVE_SOL, "active_24h": sum(1 for x in ws if x["coins_24h"]), "wallets": ws}
+    if name == "wallet":
+        w = q.get("w") or ""
+        if not _ADDR.fullmatch(w):
+            return 400, {"error": "wallet"}
+        from insiders.esm import load_wallet_db
+        from insiders.scan import KNOWN_LABELS, on_curve
+        book = eng.book if eng else None
+        entry = ((load_wallet_db() or {}).get("wallets") or {}).get(w) or (book.smart.get(w) if book else None) or {}
+        bal = getattr(eng, "balances", None) if eng else None
+        trades = st.q("SELECT t.mint, t.sig, t.buy, t.sol, t.tokens, t.price, t.t, t.smart, c.symbol, c.t_create FROM nc_trade t "
+                      "LEFT JOIN nc_coin c ON c.mint=t.mint WHERE t.wallet=? ORDER BY t.t DESC LIMIT 300", (w,))
+        research = st.q("SELECT c.symbol, w.mint, w.bucket, w.first_buy_min, w.first_buy_sig, w.sol_in, w.sol_out, w.rise_x, w.roles, w.points "
+                        "FROM esm_window_wallet w JOIN esm_coin c ON c.mint=w.mint WHERE w.wallet=? ORDER BY c.t_create", (w,))
+        lk = []
+        for r in st.q("SELECT * FROM esm_link WHERE a=? OR b=? ORDER BY strength DESC LIMIT 80", (w, w)):
+            other = r["b"] if r["a"] == w else r["a"]
+            lk.append({"other": other, "signal": r["signal"], "strength": r["strength"], "coin": r["coin"], "sig": r["sig"],
+                       "evidence": json.loads(r["evidence"] or "null"), "watched": bool(book and other in book.smart)})
+        fund = st.q("SELECT src, dst, asset, amount, ts, sig FROM edges WHERE kind IN ('research_sol', 'research_token') AND (dst=? OR src=?) "
+                    "ORDER BY amount DESC LIMIT 60", (w, w))
+        for e in fund:
+            other = e["src"] if e["dst"] == w else e["dst"]
+            e.update(dir="in" if e["dst"] == w else "out", other=other, label=(KNOWN_LABELS.get(other) or (None,))[0], program=not on_curve(other),
+                     watched=bool(book and other in book.smart))
+        flags = [{"flag": f["flag"], "ref": f["ref"], "evidence": json.loads(f["evidence"] or "null")}
+                 for f in st.q("SELECT flag, ref, evidence FROM esm_flag WHERE wallet=?", (w,))]
+        return 200, {"wallet": w, "entry": entry, "independence": book.independence(w) if book else "INSUFFICIENT_DATA",
+                     "program": not on_curve(w), "watched": bool(book and w in book.smart),
+                     "balance": bal.get(w) if bal else {"status": "off"}, "tokens": bal.tokens(w) if bal and q.get("tokens") == "1" else None,
+                     "trades": trades, "research": [{**r, "roles": json.loads(r["roles"] or "[]")} for r in research],
+                     "links": lk, "funding": fund, "flags": flags, "sol_usd": eng.sol_usd if eng else None}
+    if name == "export":                                        # "Tải dữ liệu ví về": everything about the watched wallets
+        return 200, export_watch(st)
+    if name == "requests":                                      # coins the user asked to research (table esm_pending_mint)
+        rows = st.q("SELECT symbol, status, candidates, note, updated FROM esm_pending_mint "
+                    "WHERE status IN ('REQUESTED', 'RUNNING', 'DONE', 'REJECTED') ORDER BY updated DESC")
+        for r in rows:
+            try:
+                r["mint"] = (json.loads(r.pop("candidates") or "[]") or [{}])[0].get("mint")
+            except (ValueError, AttributeError):
+                r["mint"] = None
+            qq = st.q("SELECT state, calls, pages, t_create FROM esm_queue WHERE mint=?", (r["mint"],)) if r["mint"] else []
+            r["progress"] = qq[0] if qq else None
+        return 200, {"requests": rows}
     if name == "coin":
         if not q.get("mint") or not _ADDR.fullmatch(q["mint"]):
             return 400, {"error": "mint"}
@@ -427,6 +559,125 @@ def nc_get(nc, store, path: str, raw: str) -> tuple[int, object]:
             d["dev_profile"] = pi.user(d["creator"]) if d.get("creator") else None
         return (200, d) if d else (404, {"error": "coin"})
     return 404, {"error": "route"}
+
+
+_SYM = __import__("re").compile(r"[A-Za-z0-9$._-]{1,16}")
+MAX_REQUESTS = 50
+
+
+def nc_request(store, body: bytes) -> tuple[int, object]:
+    """POST /api/nc/request {mint, symbol}: a coin to research, kept in the existing table esm_pending_mint with
+    status REQUESTED (the research pipeline is run on it, then its big wallets join insiders/wallet_db.json). Only
+    stored: no network call here. A mint already researched or already asked for is not added twice."""
+    from insiders.esm import load_wallet_db
+    from insiders.track import valid_mint
+    if store is None:
+        return 503, {"error": "esm_off"}
+    try:
+        d = json.loads(body or b"{}")
+        mint, sym = str(d.get("mint") or "").strip(), str(d.get("symbol") or "").strip().upper()
+    except (ValueError, AttributeError):
+        return 400, {"error": "json"}
+    if not valid_mint(mint):
+        return 400, {"error": "mint", "message": "địa chỉ mint không hợp lệ"}
+    if not _SYM.fullmatch(sym):
+        return 400, {"error": "symbol", "message": "tên coin: 1–16 ký tự chữ / số"}
+    coins = (load_wallet_db() or {}).get("coins") or {}
+    coins.update({r["symbol"]: r["mint"] for r in store.q("SELECT symbol, mint FROM esm_coin")})
+    if mint in coins.values():
+        return 409, {"error": "done", "message": "coin này đã được truy vết, ví đã có trong danh sách"}
+    rows = store.q("SELECT symbol, status, candidates FROM esm_pending_mint WHERE status IN ('REQUESTED', 'RUNNING')")
+    if any(mint in (r["candidates"] or "") for r in rows):
+        return 409, {"error": "queued", "message": "coin này đã ở trong hàng chờ"}
+    if len(rows) >= MAX_REQUESTS:
+        return 429, {"error": "full", "message": f"hàng chờ đã đủ {MAX_REQUESTS} coin"}
+    if sym in coins or store.q("SELECT 1 FROM esm_pending_mint WHERE symbol=?", (sym,)):
+        return 409, {"error": "symbol_taken", "message": "tên này đã dùng cho coin khác, đặt tên khác"}
+    store.x("INSERT INTO esm_pending_mint VALUES (?,?,?,?,?)",
+            (sym, "REQUESTED", json.dumps([{"mint": mint}]), "thêm trên trang New Coins", time.time()))
+    return 200, {"symbol": sym, "mint": mint, "status": "REQUESTED"}
+
+
+SYNC_TABLES = ("nc_coin", "nc_trade", "esm_coin", "esm_window_wallet", "esm_queue", "esm_flag", "esm_link", "esm_pending_mint", "edges")
+
+
+def export_watch(st) -> dict:
+    """The watched wallets' data of this instance, to move it to another one (Render -> PC): trades of watched wallets
+    (nc_trade smart=1) and their coins, the coins the worker traced (esm_coin source='worker' + their window wallets and
+    queue rows), the wallets added by hand / independence / funding flags, worker links, coin requests, traced edges."""
+    worker = [r["mint"] for r in st.q("SELECT mint FROM esm_coin WHERE source='worker'")]
+    qm = ",".join("?" * len(worker)) or "''"
+    trades = st.q("SELECT * FROM nc_trade WHERE smart=1")
+    mints = sorted({t["mint"] for t in trades})
+    coins = []
+    for i in range(0, len(mints), 500):
+        coins += st.q(f"SELECT * FROM nc_coin WHERE mint IN ({','.join('?' * len(mints[i:i + 500]))})", mints[i:i + 500])
+    return {"kind": "kol-radar-watch-export", "version": 1, "exported_at": time.time(), "tables": {
+        "nc_coin": coins, "nc_trade": trades,
+        "esm_coin": st.q(f"SELECT * FROM esm_coin WHERE mint IN ({qm})", worker),
+        "esm_window_wallet": st.q(f"SELECT * FROM esm_window_wallet WHERE mint IN ({qm})", worker),
+        "esm_queue": st.q("SELECT * FROM esm_queue WHERE state IN ('DONE', 'INSUFFICIENT_DATA')"),
+        "esm_flag": st.q("SELECT * FROM esm_flag WHERE flag IN ('WATCH', 'INDEPENDENCE', 'FUNDING_READ')"),
+        "esm_link": st.q("SELECT * FROM esm_link WHERE evidence LIKE '%worker%'"),
+        "esm_pending_mint": st.q("SELECT * FROM esm_pending_mint WHERE status IN ('REQUESTED', 'RUNNING', 'DONE', 'REJECTED')"),
+        "edges": [{k: v for k, v in e.items() if k != "id"} for e in st.q("SELECT * FROM edges WHERE kind LIKE 'research_%'")]}}
+
+
+def import_watch(st, body: bytes, nc=None) -> tuple[int, object]:
+    """POST /api/nc/import: an export of another instance, ADDED here (INSERT OR IGNORE: a row this instance already has is
+    kept as it is, so the research levels and the live data here are never overwritten). A request that was still running
+    there is queued again here (its partial work is not moved)."""
+    try:
+        d = json.loads(body or b"{}")
+    except ValueError:
+        return 400, {"error": "json", "message": "file không phải JSON"}
+    if not isinstance(d, dict) or d.get("kind") != "kol-radar-watch-export":
+        return 400, {"error": "kind", "message": "không phải file dữ liệu ví của KOL-Radar"}
+    out = {}
+    with st.lock:
+        db = st.db
+        for t in SYNC_TABLES:
+            rows = (d.get("tables") or {}).get(t) or []
+            cols = {r[1] for r in db.execute(f"PRAGMA table_info({t})")}
+            n = 0
+            for r in rows:
+                if not isinstance(r, dict):
+                    continue
+                if t == "esm_flag" and r.get("flag") == "INDEPENDENCE" and db.execute(
+                        "SELECT 1 FROM esm_flag WHERE wallet=? AND flag='INDEPENDENCE'", (r.get("wallet"),)).fetchone():
+                    continue                                    # one level per wallet: the one here is kept
+                if t == "esm_pending_mint" and r.get("status") == "RUNNING":
+                    r = {**r, "status": "REQUESTED", "note": "chuyển từ web: truy vết lại trên máy này"}
+                ks = [k for k in r if k in cols and k != "id"]
+                if not ks:
+                    continue
+                n += db.execute(f"INSERT OR IGNORE INTO {t} ({','.join(ks)}) VALUES ({','.join('?' * len(ks))})", [r[k] for k in ks]).rowcount
+            out[t] = n
+        db.commit()
+    if nc:
+        nc[0].book.loaded = 0                                   # the watchlist picks the new wallets up at once
+    return 200, {"added": out}
+
+
+def nc_watch(store, body: bytes, nc=None) -> tuple[int, object]:
+    """POST /api/nc/watch {wallet, label}: a wallet added by hand (esm_flag WATCH / manual). Read on the next watchlist
+    refresh (10 min at most; the book is refreshed at once here when the stream runs)."""
+    from insiders.track import valid_mint
+    if store is None:
+        return 503, {"error": "esm_off"}
+    try:
+        d = json.loads(body or b"{}")
+        w, label = str(d.get("wallet") or "").strip(), str(d.get("label") or "").strip()[:60]
+    except (ValueError, AttributeError):
+        return 400, {"error": "json"}
+    if not valid_mint(w):
+        return 400, {"error": "wallet", "message": "địa chỉ ví không hợp lệ"}
+    if store.q("SELECT 1 FROM esm_flag WHERE wallet=? AND flag='WATCH' AND ref='manual'", (w,)):
+        return 409, {"error": "exists", "message": "ví này đã được thêm"}
+    store.x("INSERT INTO esm_flag VALUES (?,?,?,?,?)", (w, "WATCH", "manual", json.dumps({"label": label}, ensure_ascii=False), time.time()))
+    if nc:
+        nc[0].book.loaded = 0                                   # picked up on the next engine round
+    return 200, {"wallet": w, "label": label}
 
 
 _PI = None
@@ -465,10 +716,12 @@ def open_newcoins(sdir: Path, on: bool):
     return eng, stream
 
 
-def open_esm(sdir: Path):
+def open_esm(sdir: Path, backup_ok: bool = True):
     """The Early Smart Money store (same SQLite file as the tracker; migration v5 = new tables only, backup first).
-    When its tables are empty and the research folder exists locally, the 5 verified coins are imported once
-    (idempotent). Nothing here calls the network."""
+    The research results (local research folder, else the committed esm_seed) are imported when the tables are empty
+    OR when the seed's content changed (SHA-256 of its files, kept in settings 'esm_seed_version'): the import is
+    idempotent (INSERT OR REPLACE into the existing esm_* / edges tables; no table is dropped, no row of another
+    table is touched). The start-up backup (InsiderService.start_watch) runs before this. No network."""
     from insiders import esm as E
     from insiders.track import Store
     if (os.environ.get("INSIDER_ESM_PAGE") or "1") == "0":
@@ -477,9 +730,23 @@ def open_esm(sdir: Path):
     src = Path(os.environ.get("ESM_RESEARCH_DIR") or Path(__file__).resolve().parents[1] / "research" / "seven_coins")
     if not (src / "early_smart_money.json").exists():
         src = Path(__file__).with_name("esm_seed")           # the committed results of the 5 verified coins (server)
-    if not st.q("SELECT COUNT(*) AS n FROM esm_coin")[0]["n"] and (src / "early_smart_money.json").exists():
-        n = E.import_research(st, src)
-        print(f"[insiders] Early Smart Money: đã nạp dữ liệu nghiên cứu {n}", flush=True)
+    st.seed_info = {"version": None, "imported": None, "error": None}
+    if (src / "early_smart_money.json").exists():
+        ver = seed_version(src)
+        st.seed_info["version"] = ver[:12]
+        have = st.q("SELECT COUNT(*) AS n FROM esm_coin")[0]["n"]
+        if have and st.get("esm_seed_version") != ver and not backup_ok:
+            st.seed_info["error"] = "chưa nạp seed mới: lần khởi động này không có bản sao lưu (dữ liệu cũ giữ nguyên)"
+            print(f"[insiders] Early Smart Money: {st.seed_info['error']}", flush=True)
+        elif not have or st.get("esm_seed_version") != ver:
+            try:
+                n = E.import_research(st, src)
+                st.put("esm_seed_version", ver)
+                st.seed_info["imported"] = n
+                print(f"[insiders] Early Smart Money: đã nạp dữ liệu nghiên cứu {ver[:12]} {n}", flush=True)
+            except Exception as e:                           # the import is one transaction: a failure changes nothing
+                st.seed_info["error"] = f"{type(e).__name__}: {str(e)[:120]}"
+                print(f"[insiders] Early Smart Money: nạp lỗi {st.seed_info['error']}", flush=True)
     return st
 
 
@@ -555,6 +822,114 @@ def trace_post(tr, path: str, raw: str, body: bytes) -> tuple[int, object]:
             return 400, {"error": "id"}
         return (200, {"ok": True}) if tr.cancel(jid) else (404, {"error": "job"})
     return 404, {"error": "route"}
+
+
+def start_esm_worker(sdir: Path):
+    """The tracing worker (insiders.esm_worker) in its own thread: Helius (the server's key) up to ESM_HELIUS_MAX_DAY
+    calls a day, then the public RPC; every call metered in rpc_usage. INSIDER_ESM=0 turns it off, ESM_HELIUS=0 keeps
+    it on the public RPC only. Its own Store connection on the same database."""
+    import threading
+    from insiders import esm_worker as EW
+    from insiders.track import Store
+    from insiders.watch import Rpc
+    if not EW.enabled():
+        return None
+    st = Store(sdir / "insiders_track.db")
+    key = os.environ.get("HELIUS_API_KEY")                     # the key stays on the server: it is only in this URL
+    helius = Rpc(url=f"https://mainnet.helius-rpc.com/?api-key={key}", gap_s=float(os.environ.get("ESM_HELIUS_GAP_S") or 0.05)) \
+        if key and os.environ.get("ESM_HELIUS") != "0" else None
+    router = EW.Router(st, helius, Rpc(gap_s=float(os.environ.get("ESM_RPC_GAP_S") or 0.4)))
+    w = EW.EsmWorker(st, router, budget_per_step=500)
+    w.router = router
+    w.stat = {"rounds": 0, "error": None, "last": None}
+
+    def loop():
+        while True:
+            try:
+                out = w.step()
+                w.stat.update(rounds=w.stat["rounds"] + 1, last=time.time(), error=None)
+                busy = any(v not in ("DONE", "INSUFFICIENT_DATA", "WAIT") for k, v in out.items() if not k.startswith("_"))
+            except Exception as e:                              # never stops: shown on /healthz, retried
+                w.stat["error"], busy = f"{type(e).__name__}: {str(e)[:120]}", False
+            time.sleep(3 if busy else 30)
+    threading.Thread(target=loop, daemon=True, name="esm-worker").start()
+    print(f"[insiders] tracing worker: on, {'Helius first, then' if helius else 'only the'} public RPC", flush=True)
+    return w
+
+
+_START = time.time()
+
+
+def proc_mem() -> dict:
+    """Memory of this process in MB (Linux /proc; peak from getrusage), numbers only."""
+    out = {}
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith(("VmRSS:", "VmHWM:")):
+                out["rss_mb" if line.startswith("VmRSS") else "peak_mb"] = round(int(line.split()[1]) / 1024, 1)
+    except OSError:
+        pass
+    try:
+        import resource
+        out.setdefault("peak_mb", round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1))
+    except (ImportError, OSError):
+        pass
+    try:
+        lim = Path("/sys/fs/cgroup/memory.max").read_text().strip()
+        if lim.isdigit():
+            out["limit_mb"] = round(int(lim) / 1048576)
+        cur = Path("/sys/fs/cgroup/memory.current").read_text().strip()
+        if cur.isdigit():
+            out["cgroup_mb"] = round(int(cur) / 1048576, 1)
+    except OSError:
+        pass
+    return out
+
+
+def start_heartbeat(store) -> None:
+    """Every minute: time + memory into settings 'proc_heartbeat' (the last 120 minutes). After a crash the next start
+    shows the previous run's last minutes on /healthz (previous_run): how far memory climbed before it died."""
+    import threading
+    prev = store.get("proc_heartbeat") or []
+    store.previous_run = {"last_beat": prev[-1] if prev else None, "beats": len(prev),
+                          "rss_max_mb": max((b.get("rss_mb") or 0 for b in prev), default=None),
+                          "rss_last10_mb": [b.get("rss_mb") for b in prev[-10:]]}
+    store.put("proc_heartbeat", [])
+
+    def beat():
+        buf = []
+        while True:
+            m = proc_mem()
+            buf = (buf + [{"t": round(time.time()), **m}])[-120:]
+            try:
+                store.put("proc_heartbeat", buf)
+            except Exception:                                   # never stops the service
+                pass
+            time.sleep(60)
+    threading.Thread(target=beat, daemon=True, name="heartbeat").start()
+
+
+def disk(sdir: Path) -> dict:
+    """Disk of the state directory in GB, and the size of the database + its backups (numbers only, for /healthz)."""
+    import shutil
+    try:
+        u = shutil.disk_usage(sdir)
+        db = sum(f.stat().st_size for f in Path(sdir).glob("insiders_track.db*") if f.is_file())
+        bk = sum(f.stat().st_size for f in (Path(sdir) / "backups").rglob("*") if f.is_file()) if (Path(sdir) / "backups").is_dir() else 0
+        return {"disk_total_gb": round(u.total / 1e9, 2), "disk_free_gb": round(u.free / 1e9, 2),
+                "db_gb": round(db / 1e9, 3), "backups_gb": round(bk / 1e9, 3)}
+    except OSError:
+        return {}
+
+
+def seed_version(folder: Path) -> str:
+    """SHA-256 over the names and bytes of the research files that import_research reads."""
+    import hashlib
+    h = hashlib.sha256()
+    for f in sorted(Path(folder).glob("*.json")):
+        h.update(f.name.encode())
+        h.update(f.read_bytes())
+    return h.hexdigest()
 
 
 def track_get(svc, path: str, raw: str) -> tuple[int, object]:
@@ -708,7 +1083,7 @@ def serve(host: str = "127.0.0.1", port: int = 8780, watch: bool = True, svc: In
     started = svc.start_watch(sdir / "insider_watch.json") if watch and (os.environ.get("INSIDER_WATCH") or "1") != "0" \
         else False
     health = {"ok": True, "app": "insiders", "paper": True, "commit": git_commit(),
-              "storage": {"state_dir": str(sdir), "durable": durable}, "watch": bool(started),
+              "storage": {"state_dir": str(sdir), "durable": durable, **disk(sdir)}, "watch": bool(started),
               "result": bool(svc.result)}
     code = os.environ.get("APP_ACCESS_CODE") or None
     if host not in ("127.0.0.1", "localhost") and not code:
@@ -716,10 +1091,23 @@ def serve(host: str = "127.0.0.1", port: int = 8780, watch: bool = True, svc: In
     callers = None
     if callers_app is not False and (os.environ.get("CALLERS") or "1") != "0":
         callers = callers_app or _callers_app(svc, sdir, start=watch)
-    esm = open_esm(sdir)
+    # updating existing research data needs this start's backup (taken in start_watch); a first import does not
+    esm = open_esm(sdir, backup_ok=getattr(svc, "last_backup", None) is not None or not started)
     health["esm"] = esm is not None
     nc = open_newcoins(sdir, on=bool(started))
     health["newcoins"] = nc is not None
+    if esm is not None:
+        esm.worker = start_esm_worker(sdir) if started or os.environ.get("INSIDER_ESM") == "1" else None
+        start_heartbeat(esm)
+    if nc is not None and (os.environ.get("WATCH_BALANCES") or "1") != "0":   # SOL of every watched wallet, 4 calls / 10 min
+        import threading
+        from insiders.portfolio import Balances
+        from insiders.track import Store
+        from insiders.watch import Rpc
+        eng = nc[0]
+        eng.balances = Balances(Store(sdir / "insiders_track.db"), lambda: list(eng.book.smart), Rpc(gap_s=0.3),
+                                sol_usd=lambda: eng.sol_usd)
+        threading.Thread(target=eng.balances.run_forever, args=(threading.Event(),), daemon=True, name="balances").start()
     trace = open_trace(sdir)
     health["trace"] = trace is not None
     httpd = ThreadingHTTPServer((host, port), make_handler(svc, code, health, callers, esm, nc, trace))

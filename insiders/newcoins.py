@@ -23,6 +23,7 @@ import statistics
 import threading
 import time
 from collections import deque
+from pathlib import Path
 
 from insiders import pumplog as P
 
@@ -32,7 +33,17 @@ MULTI_MIN = 5
 DEV_RISK = 0.10
 BUNDLE_MIN = 3
 SMART_REFRESH_S = 600
-KEEP_TRADES_S = 2 * 86400
+# only wallets that put real size in (user, 2026-11-26): on the watchlist only a wallet that bought >= SMART_MIN_BUY_SOL
+# in one coin it entered early (0-60 min, research window), and a live buy counts only from SMART_MIN_LIVE_SOL
+SMART_MIN_BUY_SOL = float(os.environ.get("SMART_MIN_BUY_SOL") or 5)
+SMART_MIN_BUY_MULTI_SOL = float(os.environ.get("SMART_MIN_BUY_MULTI_SOL") or 1)   # a wallet early in >= 2 coins (repeat)
+SMART_MIN_LIVE_SOL = float(os.environ.get("SMART_MIN_LIVE_SOL") or 1)
+MIN_SCORE = 4                                              # esm_view.radar min_score: the research watchlist rule
+# the old research cohorts join the watchlist (user, 2026-11-26): read only from insiders/result.json (wallets.cohorts),
+# never changed; exchange / deposit successors (skip) left out. No window data: only the live >= 1 SOL rule applies
+SMART_COHORTS = tuple(x.strip().upper() for x in (os.environ.get("SMART_COHORTS") or "DEPTH,STANK,INSIDERS").split(",") if x.strip())
+# trades of a coin's first 120 minutes, kept 12 h (disk, 2026-11-26; was 2 days); Smart Money trades (smart=1) are kept
+KEEP_TRADES_S = float(os.environ.get("NC_KEEP_TRADES_H") or 12) * 3600
 KEEP_QUIET_COINS_S = 3 * 86400
 HORIZONS = (("15m", 900), ("1h", 3600), ("2h", 7200), ("6h", 21600), ("24h", 86400))
 LAUNCH_PRICE = 30 / 1_073_000_000                          # SOL per token on a fresh standard pump.fun SOL curve
@@ -48,6 +59,64 @@ def stage(minute: float) -> str:
     return "0-15" if minute < 15 else "15-60" if minute < 60 else "60-120"
 
 
+_COHORTS: list | None = None
+
+
+def cohort_wallets() -> list[dict]:
+    """DEPTH / STANK / INSIDERS wallets of the old research (insiders/result.json), read once; skip = exchange / deposit."""
+    global _COHORTS
+    if _COHORTS is None:
+        try:
+            from insiders.wallets import cohorts
+            res = json.loads((Path(__file__).with_name("result.json")).read_text(encoding="utf-8"))
+            _COHORTS = [c for c in cohorts(res) if c["cohort"] in SMART_COHORTS and not c.get("skip")]
+        except (OSError, ValueError) as e:
+            print(f"[newcoins] cohorts: {type(e).__name__}: {e}", flush=True)
+            _COHORTS = []
+    return _COHORTS
+
+
+def big(x: dict) -> bool:
+    """A watchlist wallet that bought >= SMART_MIN_BUY_SOL in one coin it entered early (not at the coin's creation),
+    or, when it entered >= 2 coins early (a repeat insider pattern), >= SMART_MIN_BUY_MULTI_SOL in one of them."""
+    buys = [e.get("sol_in") or 0 for e in x.get("entries") or [] if e.get("bucket") in ("0-15", "15-60") and not e.get("at_creation")]
+    top = max(buys, default=0)
+    return top >= SMART_MIN_BUY_SOL or (len(x.get("early_coins") or []) >= 2 and top >= SMART_MIN_BUY_MULTI_SOL)
+
+
+def auto_wallets(store) -> dict[str, dict]:
+    """Big wallets of the coins the server worker traced (esm_coin.source='worker'): kept in the database (never in
+    the file), so they stay on the watchlist across restarts and seed updates. Creators / CREATOR_GROUP never."""
+    coins = {r["mint"]: r for r in store.q("SELECT mint, symbol, creator FROM esm_coin WHERE source='worker'")}
+    if not coins:
+        return {}
+    skip = {r["wallet"] for r in store.q("SELECT wallet FROM esm_flag WHERE flag IN ('CREATOR_GROUP', 'CREATOR')")}
+    skip |= {r["creator"] for r in store.q("SELECT creator FROM esm_coin WHERE creator IS NOT NULL")}
+    lv = {r["wallet"]: r["ref"] for r in store.q("SELECT wallet, ref FROM esm_flag WHERE flag='INDEPENDENCE'")}
+    q = ",".join("?" * len(coins))
+    out = {}
+    for r in store.q(f"SELECT DISTINCT wallet FROM esm_window_wallet WHERE mint IN ({q}) AND bucket IN ('0-15', '15-60')", list(coins)):
+        w = r["wallet"]
+        if w in skip:
+            continue
+        rows = store.q("SELECT w.mint, w.bucket, w.sol_in, w.first_buy_min, w.points, c.symbol, c.creator FROM esm_window_wallet w "
+                       "JOIN esm_coin c ON c.mint=w.mint WHERE w.wallet=?", (w,))
+        early = [x for x in rows if x["bucket"] in ("0-15", "15-60") and x["creator"] != w]
+        x = {"entries": [{"bucket": e["bucket"], "sol_in": e["sol_in"], "at_creation": False} for e in early],
+             "early_coins": sorted({e["symbol"] for e in early})}
+        # same watchlist rule as the research list (esm_view.radar): early in >= 2 coins, or >= MIN_SCORE points in one
+        # (early + the price rose >= 2x after it bought / ended in profit): a big buyer of a coin that dumped is not one
+        if not big(x) or not (len(x["early_coins"]) >= 2 or max((e["points"] or 0) for e in early) >= MIN_SCORE):
+            continue
+        mine = [e for e in early if e["mint"] in coins]
+        out[w] = {"rank": "AUTO", "multi": len(x["early_coins"]) >= 2, "creator_of": [], "cohort": None,
+                  "sources": [f"auto:{e['symbol']}" for e in mine], "early_coins": x["early_coins"],
+                  "max_buy_sol": max((e["sol_in"] or 0) for e in early),
+                  "why": [f"tự truy vết: vào sớm {e['symbol']} phút {e['first_buy_min']:g}, mua {e['sol_in'] or 0:.2f} SOL" for e in mine][:3],
+                  "independence": lv.get(w) or "INSUFFICIENT_DATA"}
+    return out
+
+
 class SmartBook:
     """Who is Smart Money and what we already know about any wallet (from the v5 esm_* tables)."""
 
@@ -60,11 +129,11 @@ class SmartBook:
         self.loaded = now
         try:
             from insiders import esm_view as V
+            from insiders.esm import load_wallet_db
             if not self.s.q("SELECT 1 FROM esm_coin LIMIT 1"):
                 return
-            r = V.radar(self.s, False, min_score=4)
-            self.smart = {x["wallet"]: {"rank": x["rank"], "multi": x["multi"], "why": x["why"][:3], "creator_of": x["creator_of"]}
-                          for x in r["smart"] if not x["creator_of"]}
+            wdb = load_wallet_db()
+            r = {"smart": []} if wdb else V.radar(self.s, False, min_score=4)   # the file IS the list: no ranking pass (RAM)
             info = {}
             for e in self.s.q("SELECT wallet, entity, class FROM esm_wallet_entity"):
                 info[e["wallet"]] = {"class": e["class"], "entity": e["entity"], "flags": []}
@@ -72,11 +141,57 @@ class SmartBook:
                 info.setdefault(f["wallet"], {"class": None, "entity": None, "flags": []})["flags"].append(
                     f["flag"] if f["flag"] == "CREATOR_GROUP" else f"{f['flag']}:{f['ref']}")
             self.info = info
+            # independence of a Smart Money wallet (tier-A review, V2 network trace): shown with every signal, never
+            # used to raise one; a wallet linked by evidence keeps its rank but is not counted as independent
+            self.smart = {x["wallet"]: {"rank": x["rank"], "multi": x["multi"], "why": x["why"][:3], "creator_of": x["creator_of"],
+                                        "independence": self.independence(x["wallet"]),
+                                        "network": [f for f in (info.get(x["wallet"]) or {}).get("flags", [])
+                                                    if f.split(":")[0] in ("PASS_THROUGH", "BATCH_SPLIT")]}
+                          for x in r["smart"] if not x["creator_of"] and big(x)}
+            if wdb:                                                  # the ONE watchlist file (insiders/wallet_db.json)
+                self.smart = {w: {"rank": e.get("rank") if e.get("rank") is not None else e.get("cohort"), "multi": bool(e.get("multi")),
+                                  "why": (e.get("why") or [f"ví {e.get('cohort')} (nghiên cứu cũ)"])[:3], "creator_of": [],
+                                  "cohort": e.get("cohort"), "sources": e.get("sources"), "independence": self.independence(w),
+                                  "network": [f for f in (info.get(w) or {}).get("flags", []) if f.split(":")[0] in ("PASS_THROUGH", "BATCH_SPLIT")]}
+                              for w, e in wdb["wallets"].items() if "CREATOR_GROUP" not in (info.get(w) or {}).get("flags", [])}
+            for f in self.s.q("SELECT wallet, evidence FROM esm_flag WHERE flag='WATCH' AND ref='manual'"):   # added on the page
+                if f["wallet"] not in self.smart:
+                    lab = (json.loads(f["evidence"] or "{}") or {}).get("label") or ""
+                    self.smart[f["wallet"]] = {"rank": "THÊM TAY", "multi": False, "why": [f"thêm tay{': ' + lab if lab else ''}"], "creator_of": [],
+                                               "cohort": None, "sources": ["manual"], "independence": self.independence(f["wallet"]), "network": []}
+            for w, e in auto_wallets(self.s).items():                # coins traced by the server worker
+                if w not in self.smart:
+                    self.smart[w] = {k: e[k] for k in ("rank", "multi", "why", "creator_of", "cohort", "sources", "independence")} | {
+                        "network": [f for f in (info.get(w) or {}).get("flags", []) if f.split(":")[0] in ("PASS_THROUGH", "BATCH_SPLIT")]}
         except Exception as e:                                   # never stop the stream for the watchlist
             print(f"[newcoins] smart list: {type(e).__name__}: {e}", flush=True)
 
+    def v2_counts(self) -> dict:
+        """Counts only (for /healthz): what the book read from the V2 network trace."""
+        import collections
+        fl = collections.Counter(f.split(":")[0] for i in self.info.values() for f in i.get("flags", [])
+                                 if f.split(":")[0] in ("INDEPENDENCE", "PASS_THROUGH", "BATCH_SPLIT"))
+        return {"flags": dict(fl), "smart_independence": dict(collections.Counter(v.get("independence") for v in self.smart.values())),
+                "smart_with_network_flag": sum(1 for v in self.smart.values() if v.get("network"))}
+
+    def independence(self, w: str) -> str:
+        """INDEPENDENT / POSSIBLE_LINK / LIKELY_SAME_ENTITY / INSUFFICIENT_DATA: the tier-A review level when there is
+        one, else the owner-group class; unknown = INSUFFICIENT_DATA (never assumed independent)."""
+        i = self.info.get(w) or {}
+        lv = [f.split(":", 1)[1] for f in i.get("flags", []) if f.startswith("INDEPENDENCE:")]
+        return lv[0] if lv else i.get("class") or "INSUFFICIENT_DATA"
+
+    def groups(self, wallets) -> dict:
+        """Owner groups among wallets (same grouping as MULTI_WALLET) and how many are verified independent: a wallet
+        with INSUFFICIENT_DATA is its own group but is never called independent."""
+        gs = {self.group(w) for w in wallets}
+        return {"groups": len(gs), "verified_independent": sum(1 for w in wallets if self.independence(w) == "INDEPENDENT"),
+                "linked": sum(1 for w in wallets if self.independence(w) in ("LIKELY_SAME_ENTITY", "POSSIBLE_LINK")),
+                "unverified": sum(1 for w in wallets if self.independence(w) == "INSUFFICIENT_DATA")}
+
     def group(self, w: str) -> str:
-        """Owner / bot group id when known, else the wallet itself (independence check for MULTI_WALLET)."""
+        """Owner / bot group id when known, else the wallet itself (independence check for MULTI_WALLET). Unchanged
+        by V2: the network flags (PASS_THROUGH, BATCH_SPLIT) and the independence level are shown, never counted."""
         i = self.info.get(w) or {}
         if i.get("entity"):
             return "E:" + i["entity"]
@@ -294,7 +409,7 @@ class Engine:
             if c.row["platform"] == "pump.fun":
                 c.row["platform"], c.row["price"], c.row["mc_sol"] = "pump.fun (quote khác SOL)", None, None
         dev = e["user"] == c.creator
-        smart = (not dev) and e["user"] in self.book.smart
+        smart = (not dev) and e["user"] in self.book.smart and (not e["buy"] or sol >= SMART_MIN_LIVE_SOL)   # small buys ignored
         db.execute("INSERT OR IGNORE INTO nc_trade VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                    (c.mint, sig, e["user"], int(e["buy"]), sol, tok, price, t, slot, seen, int(dev), int(smart)))
         self.stat["trades_tracked"] += 1
@@ -332,7 +447,7 @@ class Engine:
                     c.slot_buyers.add(e["user"])
                     if len(c.slot_buyers) >= BUNDLE_MIN:
                         self._signal(db, c, "RISK", t, seen, sorted(c.slot_buyers), {"why": f"{len(c.slot_buyers)} ví mua ngay trong slot tạo coin (bundle)"})
-                if smart and new:
+                if smart and e["user"] not in c.smart:          # its first buy of >= SMART_MIN_LIVE_SOL (a small test buy before it does not block it)
                     c.smart.append(e["user"])
                     r["smart"] = len(c.smart)
                     sm = self.book.smart[e["user"]]
@@ -430,7 +545,8 @@ class Engine:
         c.dirty = False
 
     def retention(self, now: float) -> None:
-        """Bounded disk: raw trades kept 2 days (Smart Money trades forever); quiet coins (< 3 buyers, NEW only) 3 days."""
+        """Bounded disk: raw trades kept KEEP_TRADES_S (Smart Money trades forever); quiet coins (< 3 buyers, NEW only)
+        3 days; then the WAL file is checkpointed and truncated so the deletes do not keep disk."""
         self.last_retention = now
         with self.s.lock:
             self.s.db.execute("DELETE FROM nc_trade WHERE t < ? AND smart=0", (now - KEEP_TRADES_S,))
@@ -440,6 +556,8 @@ class Engine:
                 self.s.db.execute("DELETE FROM nc_coin WHERE mint=?", (m,))
                 self.s.db.execute("DELETE FROM nc_signal WHERE mint=?", (m,))
             self.s.db.commit()
+            from insiders.track import checkpoint
+            self.stat["wal_checkpoint"] = checkpoint(self.s.db)
 
     def metrics(self) -> dict:
         def pct(d, p):
@@ -448,6 +566,7 @@ class Engine:
         day = self.now() - 86400
         q1 = lambda sql, a=(): self.s.q(sql, a)[0]["n"]          # noqa: E731
         return {**self.stat, "sol_usd": self.sol_usd, "active_coins": len(self.coins), "late_coins": len(self.late), "queue": self.q.qsize(), "smart_watchlist": len(self.book.smart),
+                "smart_v2": self.book.v2_counts(),
                 "discovery_latency_s": {"p50": pct(self.disc_lat, .5), "p90": pct(self.disc_lat, .9)},
                 "signal_latency_s": {"p50": pct(self.sig_lat, .5), "p90": pct(self.sig_lat, .9)},
                 "coins_24h": q1("SELECT COUNT(*) AS n FROM nc_coin WHERE t_create >= ?", (day,)),
@@ -501,7 +620,7 @@ class Stream:
 
 
 # ---------------------------------------------------------------------------------------------- read side (page)
-def coins(store, max_age_s: int = WINDOW_S, limit: int = 400) -> list[dict]:
+def coins(store, max_age_s: int = WINDOW_S, limit: int = 400, book: "SmartBook | None" = None) -> list[dict]:
     now = time.time()
     rows = store.q("SELECT mint, name, symbol, creator, platform, t_create, seen_at, price, mc_sol, liq_sol, buyers, smart, buy_sol, sell_sol, "
                    "trades, dev_sol, dev_sold, first_buy_t, first_buy_seen, signals, closed FROM nc_coin WHERE t_create >= ? "
@@ -513,10 +632,21 @@ def coins(store, max_age_s: int = WINDOW_S, limit: int = 400) -> list[dict]:
             e = json.loads(s["evidence"] or "{}")
             ev[s["mint"]] = {"wallets": [{k: w.get(k) for k in ("wallet", "rank", "multi", "why")} for w in e.get("wallets", [])][:3],
                              "last": e.get("last")}
+    watched = {}
+    if sm:                                                       # only coins a watched wallet bought: a few rows, indexed
+        for t in store.q(f"SELECT mint, wallet, t, price, sol, sig FROM nc_trade WHERE smart=1 AND buy=1 AND mint IN ({','.join('?' * len(sm))}) "
+                         "ORDER BY t", sm):
+            watched.setdefault(t["mint"], []).append(t)
     for r in rows:
         r["signals"] = json.loads(r["signals"] or "[]")
         if r["mint"] in ev:
             r["smart_ev"] = ev[r["mint"]]
+        ws = watched.get(r["mint"])
+        if ws:
+            first = ws[0]
+            r["watch"] = {"wallets": len({t["wallet"] for t in ws}), "first_t": first["t"], "first_sig": first["sig"],
+                          "first_sol": round(first["sol"], 4), "first_mc_sol": round(first["price"] * P.SUPPLY, 1) if first["price"] else None,
+                          "sol": round(sum(t["sol"] for t in ws), 4), **(book.groups({t["wallet"] for t in ws}) if book else {})}
     return rows
 
 
@@ -537,6 +667,8 @@ def coin_detail(store, mint: str, book: SmartBook | None = None) -> dict | None:
             w["buys"] += 1
             w["sol_in"] += t["sol"]
             w["tokens"] += t["tokens"]
+            if t["smart"]:
+                w["watched_then"] = True                      # a watched wallet when it bought (even if no longer listed)
         else:
             w["sells"] += 1
             w["sol_out"] += t["sol"]
@@ -553,6 +685,22 @@ def coin_detail(store, mint: str, book: SmartBook | None = None) -> dict | None:
                  sol_in=round(w["sol_in"], 4), sol_out=round(w["sol_out"], 4), held_pct=round(max(0.0, w["tokens"]) / P.SUPPLY * 100, 3))
         buyers.append(w)
     buyers.sort(key=lambda w: (w["first_t"], w["first_slot"] or 0))
+    for w in buyers:
+        if w["smart"] and book:
+            w["independence"] = book.independence(w["wallet"])
+            w["group"] = book.group(w["wallet"])
+    watched = [w for w in buyers if w["smart"] or w.get("watched_then")]
+    c["timeline"] = {"t_create": c["t_create"], "seen_at": c["seen_at"], "detect_s": round(c["seen_at"] - c["t_create"], 2) if c["seen_at"] else None,
+                     "first_buy_t": c["first_buy_t"], "first_buy_s": round(c["first_buy_t"] - c["t_create"], 1) if c["first_buy_t"] else None,
+                     "first_buy_seen_s": round(c["first_buy_seen"] - c["first_buy_t"], 2) if c.get("first_buy_seen") and c["first_buy_t"] else None,
+                     "early15": sum(1 for w in buyers if w["sec"] < 900 and not w["dev"]),
+                     "partial": time.time() - c["t_create"] > KEEP_TRADES_S,   # older than the trade retention: only watched trades left
+                     "watched": len(watched), "watched_first_s": watched[0]["sec"] if watched else None,
+                     "watched_first_mc_sol": None, **(book.groups({w["wallet"] for w in watched}) if book and watched else {})}
+    if watched:
+        t0 = next((t for t in trades if t["wallet"] == watched[0]["wallet"] and t["buy"]), None)
+        if t0 and t0["price"]:
+            c["timeline"]["watched_first_mc_sol"] = round(t0["price"] * P.SUPPLY, 1)
     c["buyers_list"] = buyers
     c["trades_list"] = trades[-200:][::-1]
     c["dev_history"] = dev_history(store, c["creator"], mint)

@@ -375,7 +375,7 @@ class Tracer:
         ann = self.annotate(allw)
         hop = {n["wallet"]: n["hop"] for n in nodes}
         edges = [{"src": m["src"], "dst": m["dst"], "asset": m["asset"], "amount": round(m["amount"], 6), "n": m["n"],
-                  "first": m["first"], "last": m["ts"], "sigs": m["sigs"]} for m in merged]
+                  "first": m["first"], "last": m["ts"], "sigs": m["sigs"], "kind": m.get("kind")} for m in merged]
         flows_ = sorted(({"sig": e["sig"], "ts": e["ts"], "src": e["src"], "dst": e["dst"], "asset": e["asset"],
                           "amount": e["amount"], "kind": e["kind"]} for e in raw), key=lambda e: -(e["ts"] or 0))
         who = focus if focus in members else job["root"]
@@ -409,7 +409,7 @@ class Tracer:
             while prev.get(cur):
                 p, m, d = prev[cur]
                 path.append({"from": m["src"], "to": m["dst"], "asset": m["asset"], "amount": round(m["amount"], 6),
-                             "n": m["n"], "sigs": m["sigs"], "dir": d})
+                             "n": m["n"], "sigs": m["sigs"], "dir": d, "kind": m.get("kind")})
                 cur = p
             path.reverse()
             out.append({"wallet": w, "hop": hop.get(w, len(path)), "tags": a["tags"], "entity": a.get("entity"),

@@ -62,6 +62,19 @@ input[type=search] { width: 100%; }
 .rw.sel { background: #102029; }
 .rw.p-sm { background: rgba(179, 138, 255, .06); } .rw.p-sm::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--violet); }
 .rw.p-ha { background: rgba(255, 181, 71, .07); } .rw.p-ha::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--amber); }
+/* >= 2 watched wallets in one coin: its own colour (green), not the violet / amber of one Smart Money / HIGH ALERT */
+.rw.p-two { background: rgba(31, 209, 138, .12); box-shadow: inset 0 0 0 1px rgba(31, 209, 138, .55); }
+.rw.p-two::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--green); }
+.twob { display: inline-block; font: 800 10px var(--mono); letter-spacing: .06em; color: #06080b; background: var(--green);
+  padding: 2px 7px; border-radius: 6px; vertical-align: middle; }
+.wtiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0 6px; }
+.wtiles div { background: var(--card); border: 1px solid var(--line2); border-radius: 10px; padding: 10px; }
+.wtiles b { display: block; font: 800 20px var(--mono); } .wtiles span { font-size: 11px; color: var(--mut); }
+.rqf { display: grid; grid-template-columns: 1fr 130px auto; gap: 8px; }
+.rqf input, .wq { background: var(--card); border: 1px solid var(--line2); border-radius: 8px; padding: 9px 10px; min-width: 0; }
+.rqf button { background: var(--acc); color: #06080b; border: 0; border-radius: 8px; padding: 9px 16px; font-weight: 700; cursor: pointer; }
+.wq { width: 100%; margin: 0 0 8px; }
+@media (max-width: 700px) { .wtiles { grid-template-columns: repeat(2, 1fr); } .rqf { grid-template-columns: 1fr; } }
 .rw.new { animation: flash 1.8s ease-out; }
 @keyframes flash { from { background: rgba(51, 214, 239, .2); } }
 .cn { min-width: 0; }
@@ -115,7 +128,7 @@ input[type=search] { width: 100%; }
   .lh { display: none; }
   .rw { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-areas: "cn cn cn sg sg" "n1 n2 n3 n4 n5" "rk rk rk rk rk";
         gap: 8px 6px; padding: 12px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); min-height: 0; }
-  .rw.p-sm, .rw.p-ha { border-left-width: 0; }
+  .rw.p-sm, .rw.p-ha, .rw.p-two { border-left-width: 0; }
   .rw .cn { grid-area: cn; } .rw .sgc { grid-area: sg; justify-self: end; align-self: start; }
   .rw .num:nth-of-type(3) { grid-area: n1; } .rw .num:nth-of-type(4) { grid-area: n2; } .rw .num:nth-of-type(5) { grid-area: n3; }
   .rw .num:nth-of-type(6) { grid-area: n4; } .rw .num:nth-of-type(7) { grid-area: n5; }
@@ -163,3 +176,27 @@ input[type=search] { width: 100%; }
 .toast { position: fixed; right: 20px; bottom: 20px; background: var(--bg2); border: 1px solid var(--amber); color: var(--tx); padding: 12px 16px; border-radius: 10px;
   transform: translateY(160%); transition: transform .25s; z-index: 50; max-width: 440px; }
 .toast.on { transform: none; }
+
+/* two screens: NEW COINS | VÍ THEO DÕI */
+.tabs { display: flex; gap: 4px; background: var(--card); border: 1px solid var(--line2); border-radius: 10px; padding: 3px; }
+.tabs button { background: transparent; border: 0; color: var(--mut); font: 700 12px var(--mono); letter-spacing: .08em; padding: 7px 14px; border-radius: 7px; cursor: pointer; }
+.tabs button.on { background: var(--acc); color: #06080b; }
+.wline { font-size: 12px; color: var(--green); margin-top: 2px; } .wline b { color: var(--green); }
+.tl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 10px 0 4px; }
+.tl > div { background: var(--card); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 8px; display: grid; gap: 2px; font-size: 13px; }
+.tl .k { font: 600 9px var(--mono); color: var(--dim); letter-spacing: .06em; } .tl b { font: 700 14px var(--mono); }
+.wt { width: 100%; border-collapse: collapse; font-size: 13px; }
+.wt th { text-align: left; font: 600 10px var(--mono); color: var(--dim); letter-spacing: .06em; text-transform: uppercase; padding: 10px 12px; border-bottom: 1px solid var(--line2); position: sticky; top: 0; background: var(--bg2); }
+.wt td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; } .wt tr[data-w] { cursor: pointer; } .wt tr[data-w]:hover { background: var(--cardh); }
+.wt th.r, .wt td.r { text-align: right; } .mono { font-family: var(--mono); }
+.na { color: var(--dim); } .old { color: var(--amber); }
+.bd.ind { color: var(--green); border-color: rgba(31, 209, 138, .4); } .bd.pl { color: var(--amber); border-color: rgba(255, 181, 71, .4); } .bd.na { color: var(--dim); }
+.adds { margin: 0 0 12px; background: var(--card); border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px; }
+.adds summary { cursor: pointer; color: var(--acc); font-weight: 600; } .adds form { margin-top: 10px; }
+#wview select, .wq2 { background: var(--card); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 9px; color: var(--tx); }
+#wview .bar { flex-wrap: wrap; gap: 8px; } #wview .list { overflow: auto; }
+@media (max-width: 760px) {
+  .tabs button { padding: 6px 8px; font-size: 11px; } .tl { grid-template-columns: repeat(2, 1fr); }
+  .wt th:nth-child(5), .wt td:nth-child(5), .wt th:nth-child(8), .wt td:nth-child(8), .wt th:nth-child(6), .wt td:nth-child(6) { display: none; }
+  .wt td, .wt th { padding: 8px 6px; }
+}
