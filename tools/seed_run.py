@@ -68,7 +68,7 @@ def main() -> int:
                 c["creator"], f"P1 deployer {sym}", [c["mint"]], [c["create_sig"]] if c.get("create_sig") else [], window=40, max_pages=40))
     # the coins themselves: mint account + the create transaction found in the deployer's history
     for sym, c in coins.items():
-        step(f"P1 {sym} mint", lambda c=c: run.mint_info(c["mint"]))
+        step(f"P1 {sym} mint", lambda c=c: {**run.mint_info(c["mint"]), "create": run.verify_create(c["mint"], c.get("creator"))})
     # P3 wallets with a full address and a small history (CTk branch, QBTC funding source)
     for w in seed["wallets"]:
         if w.get("priority") == "P3" and T.is_full_key(w["ref"]):

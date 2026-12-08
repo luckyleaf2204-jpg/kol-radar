@@ -562,8 +562,6 @@ async function route() {
     if (e.message !== "auth") setMain(`<section class="panel"><div class="warnbox">Lỗi tải dữ liệu: ${esc(e.message)}</div></section>`);
   }
 }
-window.addEventListener("hashchange", () => { window.scrollTo(0, 0); route(); });
-route();
 
 
 // ---------------------------------------------------------------- wallet trace (/api/insiders/trace/*)
@@ -717,7 +715,7 @@ function traceGraph(d, id) {
 }
 
 
-const ST = { SEED: "in", RESOLVED: "in", USER_GIVEN: "in", INCOMPLETE: "id", CANDIDATE: "nv", UNVERIFIED: "nv" };
+const ST = { SEED: "in", RESOLVED: "in", VERIFIED: "in", MISMATCH: "cg", USER_GIVEN: "in", INCOMPLETE: "id", CANDIDATE: "nv", UNVERIFIED: "nv" };
 function seedPanel(sd) {
   if (!sd || sd.off || !sd.seeds || !sd.seeds.length) return "";
   const cols = [
@@ -754,3 +752,7 @@ async function viewTraceTx(sig) {
     <section class="panel"><header><h2>Lệnh mua / bán đã giải mã</h2></header>${rows(d.trades, [["Ví", (x) => acc(x.wallet)], ["Loại", (x) => esc(x.kind)], ["Token", (x) => asset(x.mint)], ["Lượng token", (x) => fmt(Number(x.tokens), 0), "num"], ["SOL", (x) => fmt(x.sol, 4), "num"]])}</section>
     <section class="panel"><header><h2>Account keys</h2></header><div class="small mono" style="word-break:break-all">${d.account_keys.map((k, i) => `${i}: ${esc(k)}${d.signers.includes(k) ? " (ký)" : ""}`).join("<br>")}</div></section>`, () => viewTraceTx(sig));
 }
+
+// start last: every view above (trace views included) is defined before the first route
+window.addEventListener("hashchange", () => { window.scrollTo(0, 0); route(); });
+route();

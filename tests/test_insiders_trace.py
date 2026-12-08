@@ -83,9 +83,13 @@ def verify_flow(f) -> bool:
             p = i.get("parsed")
             if isinstance(p, dict) and p.get("type") == "closeAccount":
                 info = p["info"]
-                if info.get("owner") == f["src"] and info.get("destination") == f["dst"] and pre.get(info.get("account")) == lam:
+                made = {(q["parsed"]["info"].get("newAccount")): (q["parsed"]["info"].get("source"), int(q["parsed"]["info"].get("lamports") or 0))
+                        for q in ins if isinstance(q.get("parsed"), dict) and q["parsed"].get("type") in ("createAccount", "createAccountWithSeed")}
+                src_ok = info.get("owner") == f["src"] and pre.get(info.get("account")) == lam
+                tmp_ok = not pre.get(info.get("account")) and made.get(info.get("account")) == (f["src"], lam)
+                if info.get("destination") == f["dst"] and (src_ok or tmp_ok):
                     return True
-            if isinstance(p, dict) and p.get("type") in ("transfer", "createAccount", "transferWithSeed"):
+            if isinstance(p, dict) and p.get("type") in ("transfer", "createAccount", "createAccountWithSeed", "transferWithSeed"):
                 info = p["info"]
                 if info.get("source") == f["src"] and (info.get("destination") or info.get("newAccount")) == f["dst"] \
                         and int(info.get("lamports") or 0) == lam:
@@ -157,6 +161,21 @@ def test_flows_close_account_to_another_wallet():
     assert TR.flows(tx, A)[0]["dir"] == "out"
     ev = TR.evidence(tx, "test")
     assert ev["system_transfers"][0]["type"] == "closeAccount" and ev["system_transfers"][0]["lamports"] == 2_039_280
+
+
+def test_flows_temporary_account_funded_then_closed_to_a_wallet():
+    """4sWS… funds a WSOL account owned by 55xY… (createAccountWithSeed) and closes it to ZXez… in one transaction
+    (QBTC deployer's first SOL, 29/10/2026): the flow is funder -> destination."""
+    tmp_ = "6dmaHK6Avjw938F4XULz9sPawaeDwbpN6YdFs5iweKEK"
+    tx = _tx(ins=[{"program": "system", "parsed": {"type": "createAccountWithSeed", "info": {"source": A, "newAccount": tmp_, "base": C,
+                                                                                             "lamports": 192_439_280}}},
+                  {"program": "spl-token", "parsed": {"type": "closeAccount", "info": {"account": tmp_, "destination": B, "owner": C}}}],
+             keys=(A, C, B, tmp_))
+    tx["meta"]["preBalances"] = [10**9, 0, 0, 0]
+    assert TR.flows(tx, B) == [{"src": A, "dst": B, "asset": "SOL", "amount": 0.19243928, "dir": "in", "via": "closeAccount"}]
+    ev = TR.evidence(tx, "test")
+    assert [x.get("type") for x in ev["system_transfers"]] == [None, "closeAccount"]
+    assert ev["system_transfers"][1]["lamports"] == 192_439_280
 
 
 def test_flows_failed_tx_moves_nothing():

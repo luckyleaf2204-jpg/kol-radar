@@ -74,7 +74,7 @@ def flows(tx: dict, wallet: str) -> list[dict]:
     out: list[dict] = []
     for i in _instructions(tx):
         p = i.get("parsed")
-        if not (isinstance(p, dict) and p.get("type") in ("transfer", "createAccount", "transferWithSeed")):
+        if not (isinstance(p, dict) and p.get("type") in ("transfer", "createAccount", "createAccountWithSeed", "transferWithSeed")):
             continue
         if i.get("program") not in (None, "system"):
             continue                                         # spl-token "transfer" has no lamports: handled below
@@ -112,6 +112,13 @@ def flows(tx: dict, wallet: str) -> list[dict]:
     # (its rent deposit, or unwrapped WSOL), so the flow is owner -> destination, amount = the account's balance
     # before the transaction (exact lamports from preBalances)
     pre_bal = dict(zip(keys, meta.get("preBalances") or []))
+    created: dict[str, tuple[str, int]] = {}                 # account made in this transaction -> (funder, lamports)
+    for i in _instructions(tx):
+        p = i.get("parsed")
+        if isinstance(p, dict) and p.get("type") in ("createAccount", "createAccountWithSeed") and i.get("program") in (None, "system"):
+            info = p.get("info") or {}
+            if info.get("newAccount") and info.get("source"):
+                created[info["newAccount"]] = (info["source"], int(info.get("lamports") or 0))
     for i in _instructions(tx):
         p = i.get("parsed")
         if not (isinstance(p, dict) and p.get("type") == "closeAccount" and i.get("program") in ("spl-token", "spl-token-2022")):
@@ -119,6 +126,8 @@ def flows(tx: dict, wallet: str) -> list[dict]:
         info = p.get("info") or {}
         acct, dst, own = info.get("account"), info.get("destination"), info.get("owner") or info.get("multisigOwner")
         lam = int(pre_bal.get(acct) or 0)
+        if not lam and acct in created:                     # a temporary account (e.g. WSOL) opened and closed here:
+            own, lam = created[acct]                         # the money is the funder's, passed through it
         if not (acct and dst and own and lam) or own == dst:
             continue
         if dst == wallet:
@@ -552,11 +561,15 @@ def evidence(tx: dict, source: str) -> dict:
         if not isinstance(p, dict):
             continue
         info = p.get("info") or {}
-        if x.get("program") == "system" and p.get("type") in ("transfer", "createAccount", "transferWithSeed") and info.get("lamports"):
+        if x.get("program") == "system" and p.get("type") in ("transfer", "createAccount", "createAccountWithSeed", "transferWithSeed") and info.get("lamports"):
             sysx.append({"ix": idx, "source": info.get("source"), "destination": info.get("destination") or info.get("newAccount"),
                          "lamports": int(info["lamports"]), "sol": int(info["lamports"]) / LAMPORTS})
         elif x.get("program") in ("spl-token", "spl-token-2022") and p.get("type") == "closeAccount":
             lam = int(dict(zip(keys, pre)).get(info.get("account")) or 0)
+            if not lam:                                      # opened in this transaction: what it was funded with
+                lam = next((int((y.get("parsed") or {}).get("info", {}).get("lamports") or 0) for _, (y,) in groups
+                            if isinstance(y.get("parsed"), dict) and y["parsed"].get("type") in ("createAccount", "createAccountWithSeed")
+                            and y["parsed"].get("info", {}).get("newAccount") == info.get("account")), 0)
             if lam:
                 sysx.append({"ix": idx, "type": "closeAccount", "account": info.get("account"), "source": info.get("owner"),
                              "destination": info.get("destination"), "lamports": lam, "sol": lam / LAMPORTS})
@@ -670,6 +683,7 @@ class SeedRun:
         self.s, self.c, self.log, self.now = store, chain, log, now
         self.hist = WalletHistory(store, rpc=None, now=now, enabled=False)
         self.calls = 0
+        self.job_start: dict[int, int] = {}                   # calls counter when a job was (re)opened
 
     def rpc(self, method: str, params: list, cache: bool = True):
         before = self.c.calls
@@ -742,6 +756,7 @@ class SeedRun:
         t = self.now()
         old = self.s.q("SELECT * FROM trace_job WHERE root=? AND version=? ORDER BY id DESC LIMIT 1", (root, self.VERSION))
         if old:
+            self.job_start.setdefault(old[0]["id"], self.calls)
             return old[0]
         with self.s.lock:
             cur = self.s.db.execute(
@@ -750,6 +765,7 @@ class SeedRun:
             jid = cur.lastrowid
             self.s.db.execute("INSERT INTO trace_node (job, wallet, hop, state, updated) VALUES (?,?,0,'reading',?)", (jid, root, t))
             self.s.db.commit()
+        self.job_start[jid] = self.calls
         return self.s.q("SELECT * FROM trace_job WHERE id=?", (jid,))[0]
 
     def tx(self, sig: str) -> dict | None:
@@ -785,11 +801,25 @@ class SeedRun:
         q = (self.s.q("SELECT * FROM wallet_queue WHERE wallet=?", (wallet,)) or [{}])[0]
         self.s.x("UPDATE trace_node SET state='done', reason=?, oldest_ts=?, newest_ts=?, updated=? WHERE job=? AND wallet=?",
                  (reason, q.get("oldest_ts"), q.get("newest_ts"), self.now(), job["id"], wallet))
-        self.s.x("UPDATE trace_job SET status='done', calls=?, updated=? WHERE id=?",
-                 (self.s.q("SELECT COALESCE(SUM(calls),0) n FROM rpc_usage WHERE worker=?", (WORKER,))[0]["n"], self.now(), job["id"]))
+        spent = self.calls - self.job_start.get(job["id"], self.calls)  # real (uncached) calls of this run of the job
+        self.s.x("UPDATE trace_job SET status='done', calls=COALESCE(calls,0)+?, updated=? WHERE id=?", (spent, self.now(), job["id"]))
 
     def stored_sigs(self, wallet: str) -> list[dict]:
         return self.s.q("SELECT sig, block_time FROM wallet_sigs WHERE wallet=? AND err=0 ORDER BY block_time, sig", (wallet,))
+
+    def verify_create(self, mint: str, creator: str | None) -> dict:
+        """The coin's create transaction among the transactions read (type create, the mint signs, fee payer =
+        listed creator): the mint's seed row becomes VERIFIED, with the signature as evidence."""
+        rows = self.s.q("SELECT sig, fee_payer, signers, slot, block_time FROM trace_tx WHERE tx_type='create' AND signers LIKE ?",
+                        (f'%"{mint}"%',))
+        if not rows:
+            return {"mint": mint, "verified": False}
+        r = rows[0]
+        ok = creator is None or (r["fee_payer"] == creator and creator in json.loads(r["signers"]))
+        self.s.x("UPDATE trace_seed SET status=?, resolved_sig=?, note=?, updated=? WHERE ref=? AND kind='mint'",
+                 ("VERIFIED" if ok else "MISMATCH", r["sig"], f"giao dịch tạo slot {r['slot']}, ví trả phí {r['fee_payer']}"
+                  + ("" if ok else f" (KHÁC deployer trong danh sách {creator})"), self.now(), mint))
+        return {"mint": mint, "verified": ok, "sig": r["sig"], "fee_payer": r["fee_payer"], "slot": r["slot"]}
 
     def mint_info(self, mint: str) -> dict:
         v = (self.rpc("getAccountInfo", [mint, {"encoding": "jsonParsed"}], cache=False) or {}).get("value") or {}
