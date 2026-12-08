@@ -535,6 +535,13 @@ def load_seeds(store, path, now=time.time) -> dict:
             f"{s.get('date') or ''} · {s.get('claim') or ''}".strip(" ·"))
     for m in d.get("candidate_mints", []):
         put(m["mint"], "candidate_mint", m["symbol"], "candidate", "CANDIDATE", "P4", m.get("creator") and f"creator nêu: {m['creator']}")
+    for c in d.get("confirmations", []):            # an abbreviation the user confirmed (full address + evidence kept)
+        if is_full_key(c.get("full") or ""):
+            store.x("UPDATE trace_seed SET status='CONFIRMED', resolved=?, resolved_sig=?, note=?, updated=? WHERE ref=? AND kind='wallet'",
+                    (c["full"], c.get("evidence"), f"{c.get('by') or 'người dùng'} xác nhận {c.get('date') or ''}: {c.get('why') or ''}".strip(),
+                     t, c["ref"]))
+    for r in d.get("next_roots", []):
+        put(r["wallet"], "wallet", "*", "truy tiếp", "SEED", "P5", r.get("why"))
     return {"list": name, "inserted": n, "rows": store.q("SELECT COUNT(*) n FROM trace_seed WHERE list=?", (name,))[0]["n"]}
 
 
@@ -878,10 +885,49 @@ class SeedRun:
         return {"wallet": wallet, "sigs": q["sigs"], "coverage": q["coverage"], "oldest_ts": q["oldest_ts"], "newest_ts": q["newest_ts"],
                 "per_mint": per_mint, "read": n, "window": len(win)}
 
+    def _read_wallet(self, wallet: str, note: str, link_sig: str | None, full_max: int, pages: int, window: int, oldest: int) -> dict:
+        q = self.page_all(wallet, max_pages=pages)
+        if q["coverage"] == "full" and (q["sigs"] or 0) <= full_max:
+            return {**self.full(wallet, note, full_max), "mode": "full"}
+        if q["coverage"] != "full" and (q["sigs"] or 0) >= 1000 and q["newest_ts"] and q["oldest_ts"] and \
+                (q["newest_ts"] - q["oldest_ts"]) < 86400 * pages:
+            self.s.x("INSERT OR REPLACE INTO wallet_info (wallet, busy, checked, note) VALUES (?,?,?,?)",
+                     (wallet, 1, self.now(), "seed: >= 1000 giao dịch/ngày"))
+        r = self.targeted(wallet, note, [], [link_sig] if link_sig else [], window=window, max_pages=pages, oldest=oldest)
+        return {**r, "mode": "targeted"}
+
+    def next_hop(self, wallet: str, note: str, link_sig: str | None = None, children: int = 8, min_sol: float = 1.0) -> dict:
+        """Two more layers from a wallet found by the first pass: the wallet itself (whole history when small,
+        otherwise around the transaction that linked it), then its `children` largest SOL counterparties (person
+        wallets, not hubs / exchanges / program accounts, >= min_sol), each read the same way at a smaller size."""
+        known = {r["root"] for r in self.s.q("SELECT root FROM trace_job")}
+        if not link_sig:
+            e = self.s.q("SELECT sig FROM edges WHERE kind='trace' AND (src=? OR dst=?) ORDER BY amount DESC LIMIT 1", (wallet, wallet))
+            link_sig = e[0]["sig"] if e else None
+        top = self._read_wallet(wallet, note, link_sig, full_max=3000, pages=10, window=25, oldest=15)
+        busy = {r["wallet"] for r in self.s.q("SELECT wallet FROM wallet_info WHERE busy=1")}
+        cand: dict[str, dict] = {}
+        for e in self.s.q("SELECT src, dst, amount, sig FROM edges WHERE kind='trace' AND asset='SOL' AND amount>=? AND (src=? OR dst=?) "
+                          "ORDER BY amount DESC", (min_sol, wallet, wallet)):
+            o = e["dst"] if e["src"] == wallet else e["src"]
+            if o in known or o in busy or o in cand or not on_curve(o) or is_service(o):
+                continue
+            cand[o] = {"wallet": o, "amount": e["amount"], "sig": e["sig"], "dir": "out" if e["src"] == wallet else "in"}
+        kids = []
+        for c in list(cand.values())[:children]:
+            r = self._read_wallet(c["wallet"], f"tầng 2 từ {wallet[:6]}… ({c['dir']} {c['amount']:.3f} SOL)", c["sig"],
+                                  full_max=500, pages=3, window=15, oldest=10)
+            kids.append({**c, "sigs": r.get("sigs"), "coverage": r.get("coverage"), "mode": r.get("mode"), "read": r.get("read")})
+        return {"wallet": wallet, "link_sig": link_sig, "sigs": top.get("sigs"), "coverage": top.get("coverage"), "mode": top.get("mode"),
+                "read": top.get("read"), "candidates": len(cand), "children": kids}
+
     def early(self, mint: str, n: int = 200, max_pages: int = 150) -> dict:
         """The first `n` transactions of a coin (all its signatures paged back to the create): evidence rows, so the
         early buyers' full addresses are on record (abbreviated identifiers resolve against them), and the trades of
         every listed wallet among them."""
+        done = self.s.get(f"seed_early:{mint}")
+        if done and done.get("read", 0) >= n:                  # already read: a coin's first transactions never change
+            return {**done, "cached": True}
         sigs, before, pages = [], None, 0
         while pages < max_pages:
             opts = {"limit": 1000}
@@ -908,9 +954,12 @@ class SeedRun:
                     buyers.add(t["destination_owner"])
             for w in seeds & set(ev["account_keys"]):
                 self.hist.ingest(w, tx)
-        return {"mint": mint, "signatures": len(sigs), "pages": pages, "reached_create": complete,
-                "read": len(first), "first_ts": first[0].get("blockTime") if first else None,
-                "last_ts": first[-1].get("blockTime") if first else None, "token_receivers": len(buyers)}
+        out = {"mint": mint, "signatures": len(sigs), "pages": pages, "reached_create": complete,
+               "read": len(first), "first_ts": first[0].get("blockTime") if first else None,
+               "last_ts": first[-1].get("blockTime") if first else None, "token_receivers": len(buyers)}
+        if complete:                                           # only a run that reached the create is final
+            self.s.put(f"seed_early:{mint}", out)
+        return out
 
 
 if __name__ == "__main__":

@@ -715,7 +715,7 @@ function traceGraph(d, id) {
 }
 
 
-const ST = { SEED: "in", RESOLVED: "in", VERIFIED: "in", MISMATCH: "cg", USER_GIVEN: "in", INCOMPLETE: "id", CANDIDATE: "nv", UNVERIFIED: "nv" };
+const ST = { SEED: "in", RESOLVED: "in", CONFIRMED: "in", VERIFIED: "in", MISMATCH: "cg", USER_GIVEN: "in", INCOMPLETE: "id", CANDIDATE: "nv", UNVERIFIED: "nv" };
 function seedPanel(sd) {
   if (!sd || sd.off || !sd.seeds || !sd.seeds.length) return "";
   const cols = [
@@ -730,7 +730,7 @@ function seedPanel(sd) {
     { k: "job", t: "Truy vết", sort: false, f: (r) => r.job ? `<a class="btn small" href="#/trace/${r.job.id}">Xem #${r.job.id}</a>` : (r.kind === "wallet" && r.status !== "INCOMPLETE" ? `<a class="btn small" href="#/trace/new/${r.resolved || r.ref}">Truy vết</a>` : "") }];
   const n = (st) => sd.seeds.filter((r) => r.status === st).length;
   return `<section class="panel"><header><h2>Danh sách nghiên cứu</h2><span class="grow"></span><span class="count">${esc(sd.lists.join(", "))}</span></header>
-    <div class="small muted">${sd.seeds.length} định danh · ${n("SEED")} đủ địa chỉ · ${n("RESOLVED")} đã khôi phục từ dữ liệu on-chain · ${n("INCOMPLETE")} còn rút gọn (không gửi RPC) · ${n("CANDIDATE") + n("UNVERIFIED")} ứng viên / chưa xác minh</div>
+    <div class="small muted">${sd.seeds.length} định danh · ${n("SEED")} đủ địa chỉ · ${n("RESOLVED")} đã khôi phục từ dữ liệu on-chain · ${n("CONFIRMED")} người dùng xác nhận · ${n("INCOMPLETE")} còn rút gọn (không gửi RPC) · ${n("CANDIDATE") + n("UNVERIFIED")} ứng viên / chưa xác minh</div>
     ${table("tr-seeds", cols, sd.seeds, { per: 50 })}
     <div class="note">Định danh rút gọn chỉ được khôi phục khi đúng MỘT địa chỉ / chữ ký đã đọc trên chain khớp cả phần đầu và phần cuối; nhiều ứng viên thì giữ INCOMPLETE và ghi danh sách ứng viên. Không tự đoán phần thiếu.</div></section>`;
 }

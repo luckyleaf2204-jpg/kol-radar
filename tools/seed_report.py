@@ -34,6 +34,8 @@ UL([
  "Deployer COGE và deployer SCINU có cùng một mẫu rút tiền ~1 giờ sau khi ra mắt: một giao dịch gửi về CÙNG một địa chỉ nạp Binance (21wG4F…, nhãn deposit của một tài khoản) và trả hai ví FudPMe… / JBGUGP… theo tỉ lệ ~9:1. Địa chỉ nạp sàn gắn với một tài khoản khách hàng: dấu hiệu mạnh cùng người vận hành (chưa phải bằng chứng pháp lý về chủ sở hữu).",
  "Khoản ~140 SOL BCRLLq… → deployer COGE được xác minh: 139,99933526 SOL, 6 phút trước khi tạo COGE.",
  "QBTC: deployer ZXez… là ví tạo coin hàng loạt (19.419 giao dịch). Khoản 0,19243928 SOL đầu tiên ZXez… nhận đến từ 4sWS… qua một tài khoản WSOL tạm do 55xY… ký (tạo rồi đóng trong cùng giao dịch) – khớp cả hai dòng của tài liệu (4sWS… ‘cấp ~0,1924 SOL’, 55xY… ‘nguồn funding’). Cùng ngày ZXez… chuyển 174,65 SOL về 4sWS… → dòng tiền hai chiều giữa hai ví.",
+ "Tầng 2: 6tck…LoDQ (‘nguồn cấp vốn SCINU’) là ví nóng cỡ sàn (31.716 SOL): deployer COGE nạp 90 SOL và DMniCJ… (nguồn vốn bot 4Yy3x…) nạp 123,3 SOL vào sàn này qua các địa chỉ nạp KHÁC NHAU; deployer SCINU nhận 27,24 SOL rút từ sàn qua CDUCN52…. Đây là điểm hội tụ qua sàn, không phải bằng chứng cùng chủ.",
+ "Tầng 2: DjoDYT… cấp 91,04 SOL cho deployer QBTC 1 giây trước khi tạo coin và nhận lại 1.300 SOL 2 phút sau: liên kết trực tiếp mạnh nhất của QBTC; DjoDYT… rất bận, chưa phân định ví vận hành hay dịch vụ.",
  "Nhánh CTk: 3 khoản chuyển trong báo cáo cũ khớp đúng tới lamport; khoản 0,00001 SOL từ CuCAZh… là mẫu ĐẦU ĐỘC ĐỊA CHỈ (address poisoning: địa chỉ giả cùng đầu ‘CuCA’ và đuôi ‘eMfy’ với ví thật CuCApc…), không phải nguồn vốn.",
 ])
 
@@ -129,13 +131,47 @@ for m in seed['candidate_mints']:
     rows.append([m['symbol'], m['mint'], '; '.join(f"{sh(x['wallet'])} {x['kind']} ×{x['n']}" for x in h) or 'không thấy ví trong danh sách giao dịch'])
 T(['Token', 'Mint', 'Ví trong danh sách đã giao dịch (từ giao dịch gốc)'], rows)
 
+H('VIII. TRUY TIẾP 2 TẦNG TỪ CÁC VÍ MỚI LỘ RA')
+P("Ví gốc tầng này: DMniCJ6A… (nguồn vốn 4Yy3x…), 6XUrVE… (nhận SOL từ deployer SQI), DjoDYT… (QBTC), 5h7FVZ… (COGE), "
+  "CDUCN52… (cấp vốn deployer SCINU, người dùng đã xác nhận cho CDUC…6B1m). Mỗi ví đọc toàn bộ nếu ≤ 3.000 chữ ký, ngược lại đọc quanh giao dịch nối; "
+  "sau đó 8 đối tác SOL lớn nhất (ví người, không phải hub / sàn / tài khoản chương trình, ≥ 1 SOL) được đọc thêm một tầng.")
+def ev1(src, dst, minamt=0):
+    r = st.q("SELECT amount, ts, sig FROM edges WHERE kind='trace' AND asset='SOL' AND src LIKE ? AND dst LIKE ? AND amount>=? ORDER BY amount DESC LIMIT 1",
+             (src + '%', dst + '%', minamt))
+    return r[0] if r else None
+rows = []
+for a, b, what in [
+    ('HceTsPi8', '5h7FVZe3', 'deployer COGE → 5h7FVZ… (địa chỉ nạp)'), ('5h7FVZe3', '6tckHFBp', '5h7FVZ… → 6tckHF… sau 10 giây (phí do 9WL2A8… trả)'),
+    ('6tckHFBp', 'CDUCN52D', '6tckHF… → CDUCN52… (rút)'), ('CDUCN52D', '951e3tf9', 'CDUCN52… → deployer SCINU, 30 phút trước khi tạo coin'),
+    ('C85yFgvV', 'DMniCJ6A', 'C85yFg… → DMniCJ… (nguồn của nguồn vốn 4Yy3x…)'), ('DMniCJ6A', '52N53Pgf', 'DMniCJ… → 52N53P… (địa chỉ nạp)'),
+    ('52N53Pgf', '6tckHFBp', '52N53P… → 6tckHF… sau 1 giây (phí do 9WL2A8… trả)'), ('DMniCJ6A', '3gTNcBy5', 'DMniCJ… → 3gTNcB… (địa chỉ nạp)'),
+    ('3gTNcBy5', '6tckHFBp', '3gTNcB… → 6tckHF… sau 2 giây (phí do 9WL2A8… trả)'),
+    ('DjoDYTgj', 'ZXezTa6K', 'DjoDYT… → deployer QBTC, 1 giây trước khi tạo QBTC (qua tài khoản WSOL tạm)'),
+    ('ZXezTa6K', 'DjoDYTgj', 'deployer QBTC → DjoDYT…, 2 phút sau khi tạo (qua tài khoản WSOL tạm)'),
+    ('5ajxRUwJ', '6XUrVEse', 'deployer SQI → 6XUrVE…'), ('2oVk6uCo', '6XUrVEse', '2oVk6u… → 6XUrVE…, 52 phút trước khi tạo SQI'),
+    ('6XUrVEse', 'Ahg619xE', '6XUrVE… → Ahg619…'), ('Ahg619xE', '6XUrVEse', 'Ahg619… → 6XUrVE… sau 4 phút (gửi lại sau khi giao dịch)'),
+    ('GJZvmQM8', '5tzFkiKs', 'GJZvmQ… (nhận 12 SOL từ 6XUrVE…) → 5tzF… = sàn “Binance 2”')]:
+    e = ev1(a, b)
+    if e:
+        rows.append([what, num(e['amount'], 4) + ' SOL', dt(e['ts']), e['sig']])
+T(['Dòng tiền', 'Số tiền', 'UTC', 'Chữ ký'], rows)
+UL([
+ "6tck…LoDQ (mục rút gọn ‘nhánh SCINU’) khôi phục duy nhất = 6tckHFBpiJ8YgYN8FUskvtvTpXQZ55g5LHeo1kvELoDQ. Ví này giữ 31.716 SOL và có 1.000 giao dịch trong ~3 giờ (08/12/2026): ví nóng cỡ sàn. "
+ "5h7FVZ…, 52N53P…, 3gTNcB… chỉ có 2–3 giao dịch, nhận rồi đẩy sang 6tckHF… trong 1–10 giây, phí do cùng 9WL2A89YBr6X47ABKYNzPentWiBA3H8tpaiuf5CaYHx6 trả: mẫu gom tiền từ địa chỉ nạp của sàn. "
+ "→ 6tckHF… là điểm hội tụ của một SÀN, KHÔNG phải bằng chứng cùng chủ; deployer COGE và DMniCJ… nạp vào các địa chỉ nạp khác nhau, nên cũng không nối được hai bên với nhau qua sàn này.",
+ "DjoDYT… cấp 91,04 SOL cho deployer QBTC 1 giây trước khi tạo coin và nhận lại 1.300 SOL 2 phút sau (cả hai qua tài khoản WSOL tạm): quan hệ trực tiếp hai chiều. "
+ "DjoDYT… có 1.000 giao dịch trong ~9,5 giờ, số dư 147,88 SOL, chưa có nhãn: chưa phân định được là ví vận hành hay dịch vụ (OTC / sàn).",
+ "6XUrVE… (nhận 137,72 + 40 SOL từ deployer SQI) là ví điều phối: chuyển 80 / 66 / 37 / 20 / 15 / 12 SOL cho các ví giao dịch, nhiều ví gửi lại gần đủ sau vài phút (Ahg619…, CozXuM…, 8gqW9b…). "
+ "Nhận 94,11 SOL từ 2oVk6u… 52 phút trước khi tạo SQI. Một ví nhận (GJZvmQ…) từng nạp vào Binance 2.",
+ "DMniCJ… (nguồn vốn bot 4Yy3x…) nhận 150 SOL từ C85yFg…; C85yFg… nhận 40 SOL từ Eh4Vq9…, ví mà DMniCJ… từng chuyển 3 SOL: ba ví có dòng tiền vòng với nhau. Không thấy liên hệ trực tiếp với 4 deployer.",
+])
 NINC = {k: st.q("SELECT COUNT(*) n FROM trace_seed WHERE status='INCOMPLETE' AND kind=?", (k,))[0]['n'] for k in ('wallet', 'signature')}
-H('VIII. GIỚI HẠN VÀ VIỆC TIẾP THEO')
+H('IX. GIỚI HẠN VÀ VIỆC TIẾP THEO')
 UL([
  "Ví bận (4Yy3x…, ZXez… QBTC, CuCApc…) được đọc có mục tiêu: lịch sử tài khoản token của từng coin, 40 giao dịch quanh mỗi mốc, 25 giao dịch đầu đời; không đọc toàn bộ hàng chục nghìn giao dịch. CuCApc… (> 4.000 chữ ký) chỉ xác minh qua giao dịch với CTk.",
  "QBTC có hơn 150.000 chữ ký: chưa lùi tới giao dịch tạo bằng phân trang mint (giao dịch tạo đã xác minh trực tiếp bằng chữ ký trong tài liệu).",
  f"{NINC['wallet']} ví và {NINC['signature']} chữ ký rút gọn chưa khôi phục: không xuất hiện trong giao dịch đã đọc (CDUC…6B1m có 2 ứng viên, giữ nguyên). Cần phần địa chỉ / chữ ký đầy đủ từ nguồn gốc, hoặc mở rộng đọc lịch sử ví liên quan.",
- "Đề xuất bước tiếp: truy 2 tầng từ DMniCJ6A… (nguồn vốn 4Yy3x…), 6XUrVEseZK… / DjoDYTgjHn… / 5h7FVZe3wV… (ví nhận SOL lớn của deployer), và xác nhận CDUCN52… với người dùng.",
+ "Đã truy 2 tầng (mục VIII). Bước tiếp nếu cần: phân định DjoDYT… (đọc sâu hơn các giao dịch quanh 05/12/2026), truy 2oVk6u… (nguồn 94 SOL của 6XUrVE… trước khi tạo SQI) và C85yFg… / Eh4Vq9… (nguồn của DMniCJ…).",
 ])
 
 # ---------------- render md / docx / xlsx
@@ -201,7 +237,7 @@ def sheet(name, head, rows, widths):
     ws.freeze_panes = 'A2'
     return ws
 tabs = [b for b in B if b[0] == 't']
-names = ['Xac minh coin', 'P0 lenh mua ban', 'Deployer do phu', 'Nguon von', 'Dong tien ra', 'Phan phoi COGE', 'Doi chieu chu ky', 'Dinh danh rut gon', 'Mint ung vien']
+names = ['Xac minh coin', 'P0 lenh mua ban', 'Deployer do phu', 'Nguon von', 'Dong tien ra', 'Phan phoi COGE', 'Doi chieu chu ky', 'Dinh danh rut gon', 'Mint ung vien', 'Tang 2']
 for n, b in zip(names, tabs):
     sheet(n, b[1], b[2], [18] + [40] * (len(b[1]) - 1))
 ws = sheet('Bang chung giao dich', ['Chữ ký', 'Slot', 'Thời điểm (UTC)', 'Unix', 'Ví trả phí', 'Ví ký', 'Loại', 'Số chuyển SOL', 'Số chuyển token', 'Xác minh', 'Nguồn'],

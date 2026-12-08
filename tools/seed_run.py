@@ -82,6 +82,9 @@ def main() -> int:
     for sym, c in coins.items():
         step(f"P2 {sym} early transactions", lambda c=c: run.early(c["mint"], 200))
     step("resolve abbreviations", lambda: T.resolve_abbreviations(st, T.research_addresses(ROOT / "insiders")))
+    # P5: two more layers from the wallets the first pass found (in the list as next_roots)
+    for r in seed.get("next_roots", []):
+        step(f"P5 {r['wallet'][:6]} next hop", lambda r=r: run.next_hop(r["wallet"], f"P5 {r.get('why') or ''}", r.get("sig")))
     out["finished"] = time.time()
     out["calls"] = run.calls
     out["chain"] = {"calls": chain.calls, "cached": chain.cached}

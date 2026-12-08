@@ -1,6 +1,6 @@
 # BÁO CÁO TRUY VẾT ON-CHAIN: SQI · COGE · SCINU · QBTC
 
-Ngày lập: 08/12/2026. Đầu vào: danh sách ví “Danh_sach_vi_onchain_SQI_COGE_SCINU_QBTC.docx” (08/12/2026). Nguồn dữ liệu: giao dịch gốc đọc trực tiếp qua Helius RPC (getSignaturesForAddress, getTransaction, getAccountInfo), 2.063 lượt gọi; mọi kết luận kèm chữ ký giao dịch đầy đủ. Môi trường: development (KOL-Radar, nhánh claude/wallet-trace); production không đổi.
+Ngày lập: 08/12/2026. Đầu vào: danh sách ví “Danh_sach_vi_onchain_SQI_COGE_SCINU_QBTC.docx” (08/12/2026). Nguồn dữ liệu: giao dịch gốc đọc trực tiếp qua Helius RPC (getSignaturesForAddress, getTransaction, getAccountInfo), 3.271 lượt gọi; mọi kết luận kèm chữ ký giao dịch đầy đủ. Môi trường: development (KOL-Radar, nhánh claude/wallet-trace); production không đổi.
 
 ## I. KẾT LUẬN CHÍNH
 
@@ -10,6 +10,8 @@ Ngày lập: 08/12/2026. Đầu vào: danh sách ví “Danh_sach_vi_onchain_SQI
 - Deployer COGE và deployer SCINU có cùng một mẫu rút tiền ~1 giờ sau khi ra mắt: một giao dịch gửi về CÙNG một địa chỉ nạp Binance (21wG4F…, nhãn deposit của một tài khoản) và trả hai ví FudPMe… / JBGUGP… theo tỉ lệ ~9:1. Địa chỉ nạp sàn gắn với một tài khoản khách hàng: dấu hiệu mạnh cùng người vận hành (chưa phải bằng chứng pháp lý về chủ sở hữu).
 - Khoản ~140 SOL BCRLLq… → deployer COGE được xác minh: 139,99933526 SOL, 6 phút trước khi tạo COGE.
 - QBTC: deployer ZXez… là ví tạo coin hàng loạt (19.419 giao dịch). Khoản 0,19243928 SOL đầu tiên ZXez… nhận đến từ 4sWS… qua một tài khoản WSOL tạm do 55xY… ký (tạo rồi đóng trong cùng giao dịch) – khớp cả hai dòng của tài liệu (4sWS… ‘cấp ~0,1924 SOL’, 55xY… ‘nguồn funding’). Cùng ngày ZXez… chuyển 174,65 SOL về 4sWS… → dòng tiền hai chiều giữa hai ví.
+- Tầng 2: 6tck…LoDQ (‘nguồn cấp vốn SCINU’) là ví nóng cỡ sàn (31.716 SOL): deployer COGE nạp 90 SOL và DMniCJ… (nguồn vốn bot 4Yy3x…) nạp 123,3 SOL vào sàn này qua các địa chỉ nạp KHÁC NHAU; deployer SCINU nhận 27,24 SOL rút từ sàn qua CDUCN52…. Đây là điểm hội tụ qua sàn, không phải bằng chứng cùng chủ.
+- Tầng 2: DjoDYT… cấp 91,04 SOL cho deployer QBTC 1 giây trước khi tạo coin và nhận lại 1.300 SOL 2 phút sau: liên kết trực tiếp mạnh nhất của QBTC; DjoDYT… rất bận, chưa phân định ví vận hành hay dịch vụ.
 - Nhánh CTk: 3 khoản chuyển trong báo cáo cũ khớp đúng tới lamport; khoản 0,00001 SOL từ CuCAZh… là mẫu ĐẦU ĐỘC ĐỊA CHỈ (address poisoning: địa chỉ giả cùng đầu ‘CuCA’ và đuôi ‘eMfy’ với ví thật CuCApc…), không phải nguồn vốn.
 
 ## II. XÁC MINH COIN
@@ -118,13 +120,12 @@ Mẫu rút tiền giống nhau của deployer COGE và deployer SCINU (mỗi dep
 | CTk | 93su…QGx | RESOLVED | 93suqAYg5vpCULuWGD1A1DUbiZvZfHH7BavXqzN5gQGx | 2vPr8BBrxntBbyTfwMb7ogBiAdZQumwAuTnExGzGXm29tsZr4FVNg4a85MKourHmTbQteCa2RWsoQT9F2WGyT3qn |  |
 | CTk | CuCAZh…EgeMfy | RESOLVED | CuCAZhyyznVhby8HW7WzvVgR9TGG9GpYDkBXtnEgeMfy | 21UKtH15nxy144ymCYq2Gc5ecyR8q6g46BKbXWLR3q1PD3DLakVMGLm1v4MuoXEBw4A7oNnzDqieyi7MmUt3MKak |  |
 | QBTC | 4sWS…7VgL | RESOLVED | 4sWSFGcgUAkaZQxSGMCXQsZnjLPtmRvrbntUHkfQ7VgL | 2MGwKky5EGd6Ykp4yKpiRckedEueDsCLRewLSQ1o1TSewWZACGBRR1btmVdSWYmayFyjqyz74ZF8nu39fTdtFuQT |  |
+| SCINU | 6tck…LoDQ | RESOLVED | 6tckHFBpiJ8YgYN8FUskvtvTpXQZ55g5LHeo1kvELoDQ | 2RAKSR2CRZcS5xSuofPneTqdsNJbcPZYNRKvwEDqstuTrZU8Su9Bgtu9cpGEik3FAorvaNgCD2JNwaMjUcwb7RGn |  |
 | COGE | BYTN…isqb | INCOMPLETE | – |  |  |
 | COGE | Ahkt…PxTa | INCOMPLETE | – |  |  |
 | COGE | 8dPa…fAkg | INCOMPLETE | – |  |  |
 | COGE | CKeF…2XTA | INCOMPLETE | – |  |  |
 | CTk | 8TX9… | INCOMPLETE | – |  |  |
-| SCINU | CDUC…6B1m | INCOMPLETE | – |  | 2 ứng viên khớp, không tự chọn: CDUCN52Dg3AcJFBSqRLqGkzScxUccpAyvrts5tr86B1m, CDUCwH98hYQJbLMmuBufVfJ2AcPAeuJSqd6QNAv76B1m |
-| SCINU | 6tck…LoDQ | INCOMPLETE | – |  |  |
 | SQI | F2Cp…8G6t | INCOMPLETE | – |  |  |
 | SQI | 52ps…5CJ3 | INCOMPLETE | – |  |  |
 
@@ -145,9 +146,37 @@ Quy tắc: chỉ khôi phục khi đúng MỘT địa chỉ đã thấy trên ch
 | Agency | 7jnMCGsPPwAhK4xxmXEbbNemneGmHmabfCVT1ijwqiyy | CTkRmh…SDct RECEIVE ×3 |
 | PUMPCAT | DFQHUegJWE29Xu3BUxPezqi77uyHURRyxJpdtyvLpump | CTkRmh…SDct BUY ×6; CTkRmh…SDct SELL ×1 |
 
-## VIII. GIỚI HẠN VÀ VIỆC TIẾP THEO
+## VIII. TRUY TIẾP 2 TẦNG TỪ CÁC VÍ MỚI LỘ RA
+
+Ví gốc tầng này: DMniCJ6A… (nguồn vốn 4Yy3x…), 6XUrVE… (nhận SOL từ deployer SQI), DjoDYT… (QBTC), 5h7FVZ… (COGE), CDUCN52… (cấp vốn deployer SCINU, người dùng đã xác nhận cho CDUC…6B1m). Mỗi ví đọc toàn bộ nếu ≤ 3.000 chữ ký, ngược lại đọc quanh giao dịch nối; sau đó 8 đối tác SOL lớn nhất (ví người, không phải hub / sàn / tài khoản chương trình, ≥ 1 SOL) được đọc thêm một tầng.
+
+| Dòng tiền | Số tiền | UTC | Chữ ký |
+|---|---|---|---|
+| deployer COGE → 5h7FVZ… (địa chỉ nạp) | 90,0000 SOL | 21/11/2026 20:50:14 | 5pWEHZEBfx2sdgeFtMZJdfhNCVJpjko4eYzpLyypUkfxyiYmywV9e9yvKkscbXFzj7N92cb1tagg9oGjUQu3bhYp |
+| 5h7FVZ… → 6tckHF… sau 10 giây (phí do 9WL2A8… trả) | 90,0001 SOL | 21/11/2026 20:50:24 | 2RAKSR2CRZcS5xSuofPneTqdsNJbcPZYNRKvwEDqstuTrZU8Su9Bgtu9cpGEik3FAorvaNgCD2JNwaMjUcwb7RGn |
+| 6tckHF… → CDUCN52… (rút) | 27,2364 SOL | 23/11/2026 15:12:55 | 2iaKkRdWs3CZ7WnC3pWX4tLg8H66dd6FnKQfvzYEkNkWQJTqJZndj51wbkHJvQ2c4jKs66wEoPCH7WEV39KDYJHq |
+| CDUCN52… → deployer SCINU, 30 phút trước khi tạo coin | 27,2357 SOL | 23/11/2026 15:15:55 | 4ScYXFPDjR3ueMKQZx6QWPrbQVc2CNdSmhV2tqxzDu6F5QzzrtZ75kJxPpD1SiSuPVHoftSM79rDTWQ5Cp5oV7rQ |
+| C85yFg… → DMniCJ… (nguồn của nguồn vốn 4Yy3x…) | 150,0000 SOL | 31/10/2026 12:27:24 | 2iLDhHNHKtA4iXBNCWcRfpP2vzwUNZw74Chx7NomzUk7eRyioDUBvc1iGTABtC9sXfoodunAGtaboWhKn45iaxj |
+| DMniCJ… → 52N53P… (địa chỉ nạp) | 82,2229 SOL | 03/12/2026 07:06:35 | 59BpTRBQiffYpRVwKYmaxYH7ouvoin1aCfZXUY62K3rMdbHqss3YCoqjeqGZbZHtqMkRUnYGXZ1ACq3kNLnHhAcy |
+| 52N53P… → 6tckHF… sau 1 giây (phí do 9WL2A8… trả) | 82,2231 SOL | 03/12/2026 07:06:36 | 4zvNzfdsByuZbhsx8xjeboi1NfxorCpCkf1Cb4WrsmrwhiGAubx25TpBejTARBB3oHjZqt149QZigDogLPgzhonr |
+| DMniCJ… → 3gTNcB… (địa chỉ nạp) | 41,1115 SOL | 03/12/2026 07:10:00 | 63mdNxYq51UdbWPiFbNQzLHscnT7YqyTcmnFfMUpttN7qSmZ852Zdya2NYXXxtrknu4r3JgpDv8kdVUTa5vXNER1 |
+| 3gTNcB… → 6tckHF… sau 2 giây (phí do 9WL2A8… trả) | 41,1116 SOL | 03/12/2026 07:10:02 | 5MDdCNN2fGszLLLtB6vszxLDQkafVAnfADy8hFX8qNNXnNSWN3yTk7589WKAeAqRKi9DD2ZUM4Jft2ZHfPhtRBPv |
+| DjoDYT… → deployer QBTC, 1 giây trước khi tạo QBTC (qua tài khoản WSOL tạm) | 91,0418 SOL | 05/12/2026 03:35:55 | NmtfKAVzcJAsAiT86xnG8AntmMbPuLRadoHYZ4yehHFEqubqrjueCoBbfCCuaKHN6tnarnA7dQz3o5wnSbS8sBH |
+| deployer QBTC → DjoDYT…, 2 phút sau khi tạo (qua tài khoản WSOL tạm) | 1.300,0000 SOL | 05/12/2026 03:37:33 | 47RKG6f7Tqqpz5xot7GQU4S9hTAiLVriWHFEuP51RDZHYshbyWQrEFwnzJUW9S2z8MxuhJ3uoDvgrGH7PA3rvcnB |
+| deployer SQI → 6XUrVE… | 40,0000 SOL | 06/12/2026 00:57:20 | 2Mu1FoKtYUQGuxKaAQJ9d9tYqcqy7eW6Yq7UbvFHeG2omeUKBd3kmZGa3mTLXguVZkkwkoJR4fAy9niMSpaaqVL |
+| 2oVk6u… → 6XUrVE…, 52 phút trước khi tạo SQI | 94,1143 SOL | 03/12/2026 16:44:34 | 2phCxheqvArcyCGwpYaHMe6apnGfcv6nYbrxgefGzaKw28o93rXPvsK1Ng7gnPx3EgsH9gnxopSoYN3J5HFoF5MU |
+| 6XUrVE… → Ahg619… | 80,0000 SOL | 03/12/2026 16:49:03 | 2LvN36wuAW6nrH52mXchfZg3FKr9W9PHE2sU4XKBPbYEqzzKPZ5hx7fZpuoLGYfm3Ezo3X96Ur8iDYtdSKaUeYxS |
+| Ahg619… → 6XUrVE… sau 4 phút (gửi lại sau khi giao dịch) | 77,8795 SOL | 03/12/2026 16:53:59 | 5spK7Rrj2fMGocm3nqXpq9Hit1aNFfACnJQM3wvSzzRFM5PQPGxo8Annh8dL1SzQ9Gsk8w1rFspe68Svkz2aa4TW |
+| GJZvmQ… (nhận 12 SOL từ 6XUrVE…) → 5tzF… = sàn “Binance 2” | 50,9126 SOL | 13/05/2024 21:24:06 | 3Ua5dXYbZw9Y2AkZKga1wovHRM4tkruwUfGzavkYS5RMVP1DmU16rGvuSEpgdyg7JiQKJNgKQXp9e73rMKgUt3Kf |
+
+- 6tck…LoDQ (mục rút gọn ‘nhánh SCINU’) khôi phục duy nhất = 6tckHFBpiJ8YgYN8FUskvtvTpXQZ55g5LHeo1kvELoDQ. Ví này giữ 31.716 SOL và có 1.000 giao dịch trong ~3 giờ (08/12/2026): ví nóng cỡ sàn. 5h7FVZ…, 52N53P…, 3gTNcB… chỉ có 2–3 giao dịch, nhận rồi đẩy sang 6tckHF… trong 1–10 giây, phí do cùng 9WL2A89YBr6X47ABKYNzPentWiBA3H8tpaiuf5CaYHx6 trả: mẫu gom tiền từ địa chỉ nạp của sàn. → 6tckHF… là điểm hội tụ của một SÀN, KHÔNG phải bằng chứng cùng chủ; deployer COGE và DMniCJ… nạp vào các địa chỉ nạp khác nhau, nên cũng không nối được hai bên với nhau qua sàn này.
+- DjoDYT… cấp 91,04 SOL cho deployer QBTC 1 giây trước khi tạo coin và nhận lại 1.300 SOL 2 phút sau (cả hai qua tài khoản WSOL tạm): quan hệ trực tiếp hai chiều. DjoDYT… có 1.000 giao dịch trong ~9,5 giờ, số dư 147,88 SOL, chưa có nhãn: chưa phân định được là ví vận hành hay dịch vụ (OTC / sàn).
+- 6XUrVE… (nhận 137,72 + 40 SOL từ deployer SQI) là ví điều phối: chuyển 80 / 66 / 37 / 20 / 15 / 12 SOL cho các ví giao dịch, nhiều ví gửi lại gần đủ sau vài phút (Ahg619…, CozXuM…, 8gqW9b…). Nhận 94,11 SOL từ 2oVk6u… 52 phút trước khi tạo SQI. Một ví nhận (GJZvmQ…) từng nạp vào Binance 2.
+- DMniCJ… (nguồn vốn bot 4Yy3x…) nhận 150 SOL từ C85yFg…; C85yFg… nhận 40 SOL từ Eh4Vq9…, ví mà DMniCJ… từng chuyển 3 SOL: ba ví có dòng tiền vòng với nhau. Không thấy liên hệ trực tiếp với 4 deployer.
+
+## IX. GIỚI HẠN VÀ VIỆC TIẾP THEO
 
 - Ví bận (4Yy3x…, ZXez… QBTC, CuCApc…) được đọc có mục tiêu: lịch sử tài khoản token của từng coin, 40 giao dịch quanh mỗi mốc, 25 giao dịch đầu đời; không đọc toàn bộ hàng chục nghìn giao dịch. CuCApc… (> 4.000 chữ ký) chỉ xác minh qua giao dịch với CTk.
 - QBTC có hơn 150.000 chữ ký: chưa lùi tới giao dịch tạo bằng phân trang mint (giao dịch tạo đã xác minh trực tiếp bằng chữ ký trong tài liệu).
-- 9 ví và 3 chữ ký rút gọn chưa khôi phục: không xuất hiện trong giao dịch đã đọc (CDUC…6B1m có 2 ứng viên, giữ nguyên). Cần phần địa chỉ / chữ ký đầy đủ từ nguồn gốc, hoặc mở rộng đọc lịch sử ví liên quan.
-- Đề xuất bước tiếp: truy 2 tầng từ DMniCJ6A… (nguồn vốn 4Yy3x…), 6XUrVEseZK… / DjoDYTgjHn… / 5h7FVZe3wV… (ví nhận SOL lớn của deployer), và xác nhận CDUCN52… với người dùng.
+- 7 ví và 3 chữ ký rút gọn chưa khôi phục: không xuất hiện trong giao dịch đã đọc (CDUC…6B1m có 2 ứng viên, giữ nguyên). Cần phần địa chỉ / chữ ký đầy đủ từ nguồn gốc, hoặc mở rộng đọc lịch sử ví liên quan.
+- Đã truy 2 tầng (mục VIII). Bước tiếp nếu cần: phân định DjoDYT… (đọc sâu hơn các giao dịch quanh 05/12/2026), truy 2oVk6u… (nguồn 94 SOL của 6XUrVE… trước khi tạo SQI) và C85yFg… / Eh4Vq9… (nguồn của DMniCJ…).
