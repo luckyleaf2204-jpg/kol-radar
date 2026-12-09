@@ -1,6 +1,8 @@
 # Truy vết ví (SOL / token hai chiều, nhiều tầng)
 
-Trạng thái: chạy được ở môi trường development. **Mặc định TẮT** (`INSIDER_TRACE=1` mới bật). Chưa bật trên Render.
+Trạng thái: đã gộp vào `main` (09/12/2026, commit bd822e6) và Render tự deploy. **Mặc định TẮT** cho đến khi đặt `INSIDER_TRACE=1`
+trong Render (Environment). Muốn dùng Helius: thêm `INSIDER_TRACE_HELIUS=1` (dùng `HELIUS_API_KEY` sẵn có). Khi khởi động bản mới, DB tự sao lưu
+`insiders_track.db.v7.bak` rồi chạy migration v8–v9 (chỉ thêm bảng).
 
 ## 1. Tận dụng thành phần sẵn có (không tạo database hay module trùng lặp)
 
@@ -53,10 +55,12 @@ python -m insiders.trace <db> <ví> [tầng] [both|in|out] [SOL tối thiểu] [
   - **Tier A**: chưa có danh sách 27 ví chính thức trong repo. Tạm dùng RADAR điểm ≥ 5 (26 ví) và 27 ví CREATOR_GROUP, mỗi ví 1 tầng. Khi có danh sách chính thức: thay trong `tools/trace_fixtures.py: sets()` rồi ghi lại.
 - STACK: không có thành phần tên STACK trong repo. Đã đối chiếu với cohort / nhóm **STANK**.
 
-## 5. Chưa làm (cần duyệt)
+## 5. Danh sách nghiên cứu (seed list)
 
-- Bật trên Render (`INSIDER_TRACE=1`) và chọn nguồn RPC (công khai hay Helius).
-- Danh sách Tier A chính thức (27 ví).
+- `insiders/trace_seed/seed_2026-12-08.json` (SQI / COGE / SCINU / QBTC). Chạy: `python tools/seed_run.py <db> insiders/trace_seed/seed_2026-12-08.json`
+  (Helius qua `scan.Chain`, có cache). Báo cáo: `python tools/seed_report.py <thư mục db>` → `docs/bao-cao-truy-vet-SQI-COGE-SCINU-QBTC.*`.
+- Kết quả hiện nằm ở DB development. Trên production, bảng "Danh sách nghiên cứu" còn trống cho tới khi chạy `seed_run.py` trên DB của server
+  (tốn lại khoảng 3.000 lượt Helius, vì cache không mang theo).
 
 ## 6. Kết quả kiểm chứng (development, RPC công khai, 26/11/2026)
 
