@@ -394,3 +394,17 @@ def test_only_the_active_plans_open_new_positions(tmp_path, monkeypatch):
     st, e, vs, vt = _strong(tmp_path, monkeypatch, now)
     assert st.q("SELECT * FROM nc_signal WHERE mint=? AND kind='SCORE'", (MINT,))                # the signal stays
     assert st.q("SELECT * FROM nc_paper WHERE cfg IN ('E', 'B', 'DD', 'F', 'M')") == []          # no new E / B / DD / F / M
+
+
+def test_report_lists_only_running_plans_and_stopped_ones_still_open(tmp_path, monkeypatch):
+    """Owner 2026-12-10: the bot table hides stopped plans unless they still hold a position."""
+    from insiders import ncbot as NB
+    from insiders.track import Store
+    s = Store(tmp_path / "r.db")
+    monkeypatch.setattr(NB, "ACTIVE", frozenset({"X", "XG"}))
+    stopped = [k for k in NB.CONFIGS if k not in NB.ACTIVE][:2]
+    assert len(stopped) == 2
+    s.x("INSERT INTO nc_paper (mint, cfg, signal_t, size_sol, status, ratio) VALUES ('m1', ?, 10, 0.1, 'closed', 1.1)", (stopped[0],))
+    s.x("INSERT INTO nc_paper (mint, cfg, signal_t, size_sol, status) VALUES ('m2', ?, 10, 0.1, 'open')", (stopped[1],))
+    c = NB.report(s, 0)["configs"]
+    assert stopped[0] not in c and stopped[1] in c and all(k in c for k in NB.ACTIVE if k in NB.CONFIGS)

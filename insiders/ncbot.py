@@ -1023,7 +1023,8 @@ def report(store, since: float = 0, engine=None) -> dict:
            "signals": len({r["mint"] for r in rows}), "since": since}
     for name, cfg in CONFIGS.items():
         rs = [r for r in rows if r["cfg"] == name]
-        if not rs and name not in OPEN_PLANS + ("F", "M", "W", "DH", "DHR", "DS", "DSR", "DB", "DBR", "DF", "DFR", "CP", "CP0") + FUND_PLANS:
+        # owner 2026-12-10: the table shows only running plans (ACTIVE) and stopped ones still holding a position
+        if name not in ACTIVE and not any(r["status"] in ("open", "pending", "wait") for r in rs):
             continue
         done = [r for r in rs if r["status"] == "closed" and r["ratio"] is not None]
         nets = [r["ratio"] - 1 for r in done]
