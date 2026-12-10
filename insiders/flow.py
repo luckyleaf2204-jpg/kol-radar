@@ -129,7 +129,11 @@ def x_check(f: dict, plan: str = "X") -> list[str]:
 XB_FROM, XB_TO, DUST_SOL, XB_DUST_MAX, XB_NEW_MIN = 60, 180, 0.05, 0.16, 5
 # XB30 (same day, after 4 live XB losses): XB + >= 30 independent buyers. Inside the XB entries the thin coins lost
 # (< 20 independent buyers: -7 %, 21 % won); at 10 s latency XB30 = +23.5 % (n 136, both halves ~+23 %, 10/13 hours > 0).
-XB_INDEP = {"XB": 5, "XB30": 30}
+# XG (owner 2026-12-10, PRE-REGISTERED, thresholds frozen): XB + curve MC >= XG_MIN_MC_SOL at that moment. The only
+# variant that held on every slice with real (Jupiter shadow) prices: old 27/11-2/12 n 85 +8 %, 2-7/12 n 45 +20 %,
+# 7-10/12 n 18 +20 %, shadow n 38 +23 %; 70-80 % of them graduate. Judge at ~100 new trades.
+XG_MIN_MC_SOL = 300.0
+XB_INDEP = {"XB": 5, "XB30": 30, "XG": 5}
 
 
 def dust_share(trades: list, t: float) -> float:
@@ -149,6 +153,8 @@ def xb_check(f: dict, trades: list, plan: str = "XB") -> list[str]:
         out.append(f"{f['independent']} ví độc lập")
     if d >= XB_DUST_MAX:
         out.append(f"{d:.0%} lệnh mua là bụi < {DUST_SOL} SOL")
+    if plan == "XG" and (f.get("price") or 0) * 1e9 < XG_MIN_MC_SOL:
+        out.append(f"MC {(f.get('price') or 0) * 1e9:.0f} SOL < {XG_MIN_MC_SOL:.0f}")
     if f["w"]["15"]["new"] < XB_NEW_MIN:
         out.append(f"{f['w']['15']['new']} người mua mới 15 giây")
     return out

@@ -189,3 +189,15 @@ def test_xb30_also_wants_thirty_independent_buyers():
     assert any("ví độc lập" in w for w in F.xb_check(dict(f, independent=12), trs, "XB30"))
     assert F.xb_check(dict(f, independent=35), trs, "XB30") == []
     assert "XB30" in B.XS_PLANS and "XB30" in B.FUND_PLANS and "XB30" in B.CONFIGS
+
+
+def test_xg_is_xb_plus_a_curve_mc_of_300_sol():
+    """Owner 2026-12-10: XG = XB + curve MC >= 300 SOL at the signal (pre-registered, frozen)."""
+    trs = [x for x in flowing() if x[0] - T0 <= 65]
+    f = dict(F.features(trs, T0, SLOT, trs[-1][0]))
+    f["w"] = dict(f["w"], **{"15": dict(f["w"]["15"], new=6)})
+    assert F.XG_MIN_MC_SOL == 300.0 and F.XB_INDEP["XG"] == 5
+    assert any("MC" in w for w in F.xb_check(dict(f, independent=12, price=299 / 1e9), trs, "XG"))
+    assert F.xb_check(dict(f, independent=12, price=300 / 1e9), trs, "XG") == []
+    assert F.xb_check(dict(f, independent=12, price=100 / 1e9), trs, "XB") == []          # XB itself unchanged
+    assert "XG" in B.XS_PLANS and "XG" in B.FUND_PLANS and "XG" in B.ACTIVE and B.CONFIGS["XG"]["sl"] == 0.20

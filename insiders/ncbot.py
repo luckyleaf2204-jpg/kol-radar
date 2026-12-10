@@ -92,6 +92,8 @@ CONFIGS = {                                                    # exit plans; A, 
            "label": "X lỏng (60-180 giây, net 15s dương, ≥5 ví độc lập) + < 16% lệnh mua là bụi < 0.05 SOL + ≥5 người mua mới 15s · thoát như X"},
     "XB30": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "xs",
              "label": "như XB, thêm ≥30 ví độc lập (coin ít người mua thật là nhóm thua của XB) · thoát như X"},
+    "XG": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "xs",
+           "label": "như XB, thêm MC trên curve ≥ 300 SOL lúc có tín hiệu (chốt 10/12, không chỉnh ngưỡng) · thoát như X"},
     "S": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "xs",
           "label": "First Pullback: phút 2-5, nhịp tăng đầu rồi điều chỉnh 10-25%, lực mua quay lại, vượt đỉnh nhịp hồi · thoát như F"},
     "XS": {"sl": 0.20, "arm": 1.2, "trail": 0.20, "hold": 900, "entry": "xs",
@@ -133,7 +135,7 @@ CONFIGS = {                                                    # exit plans; A, 
 OPEN_PLANS = ("E", "B", "DD")
 # plans that still OPEN new paper positions (2026-11-29 owner: the dev plans DH..DFR, XPY are off: no lift; W back on for the group wallets only, 1 Dec launch); positions
 # already open run to their exit. NC_PLANS="E,B,..." brings others back.
-ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,X2,XB,XB30,XA,XAV,XRS,CP,CP0,W").split(",") if x.strip())
+ACTIVE = frozenset(x.strip() for x in (os.environ.get("NC_PLANS") or "X,X2,XB,XB30,XG,XA,XAV,XRS,CP,CP0,W").split(",") if x.strip())
 DD_MC_USD = float(os.environ.get("NC_DD_MC_USD") or 10_000)
 DD_SNIPER_WALLETS, DD_SNIPER_SHARE, DD_SNIPER_MIN = 2, 0.03, 0.001   # >= 2 wallets each holding >= 0.1 %, together >= 3 %
 DD_WAIT_S, DD_META_S = 1800, 25                                 # longest wait for the snipers; for the metadata / X check
@@ -141,10 +143,10 @@ DD_X_MIN_DAYS, DD_X_MIN_TWEETS = 30, 20
 F_AGE_S, F_ALIVE_S = 45, 60                                     # F: age of the check; a trade in the last 60 s = still alive
 F_MC_LO, F_MC_HI = 6_000.0, 10_000.0
 F_LATENCY_S = float(os.environ.get("NC_F_LATENCY_S") or 3)
-XS_PLANS = ("X", "X2", "XB", "XB30", "S")                                           # the rules judged per coin (insiders.flow)
+XS_PLANS = ("X", "X2", "XB", "XB30", "XG", "S")                                           # the rules judged per coin (insiders.flow)
 from insiders.copytrade import OUT_LEFT  # noqa: E402
 
-FUND_PLANS = ("X", "X2", "XB", "XB30", "S", "XS", "XSF", "XA", "XPY", "XAV", "XRS")                             # positions that wait for the funding check
+FUND_PLANS = ("X", "X2", "XB", "XB30", "XG", "S", "XS", "XSF", "XA", "XPY", "XAV", "XRS")                             # positions that wait for the funding check
 M_MC_LO, M_MC_HI, M_PEAK_MAX, M_MAX_AGE_S, M_ASK_MC = 5_000.0, 7_000.0, 10_000.0, 3600, 4_000.0
 XS_FUND_WAIT_S = 20                                             # longest wait for the funding check of the top buyers
 
