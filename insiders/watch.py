@@ -783,8 +783,10 @@ class Watcher:
         order = {"vipstrong": -1, "vip": 0, "hold": 1, "strong": 2, "high": 3, "medium": 4, "watch": 5, "info": 6}
         todo.sort(key=lambda a: order.get(a.get("level"), 9))
         sent = 0
+        pump = getattr(self, "pump", None)                    # pump.fun profiles (cached 24 h): who each wallet is
+        names = pump.user if pump is not None else None
         for a in todo[:15]:
-            text = alert_text(a, self.tickers)
+            text = alert_text(a, self.tickers, names)
             if is_priority(a):
                 text = f"🐋 <b>NHÓM {a['grp'].split(':', 1)[1]} (Ronnie: STANK → MACCA → DEEP)</b>\n" + text
             sent += bool(self.notify(text))
@@ -867,10 +869,27 @@ KIND_VI = {"GROUPBUY": "cả nhóm cùng mua một coin (≥ 3 ví cùng nhóm t
            "VIPSTRONG": "≥ 2 ví đặc biệt cùng mua / nhận coin này (≥ 4 SOL mỗi ví)", "SELL": "bán coin", "SEND": "chuyển token đi", "SOL_IN": "nhận SOL", "HOLD": "≥ 2 ví nhóm mua ≥ 4 SOL và vẫn giữ sau 10 phút", "CREATE": "tạo coin mới", "BUY": "mua coin mới", "RECEIVE": "nhận coin mới", "FUND": "nạp SOL cho ví mới"}
 
 
-def alert_text(a: dict, tickers: dict | None = None) -> str:
-    """One alert as a Telegram HTML message (addresses in <code>, links to DexScreener / pump.fun / Solscan)."""
+def alert_text(a: dict, tickers: dict | None = None, names=None) -> str:
+    """One alert as a Telegram HTML message (addresses in <code>, links to DexScreener / pump.fun / Solscan).
+    names: address -> pump.fun profile ({'username', 'followers'} or None); each wallet line then says who it is."""
     from html import escape
     tickers = tickers or {}
+
+    def who(addr: str | None) -> str:
+        """' · pump.fun: <b>name</b>' (linked to the profile), or a plain 'no pump.fun name'; '' when not looked up."""
+        if not addr or names is None:
+            return ""
+        try:
+            u = names(addr)
+        except Exception:
+            u = None
+        link = f"https://pump.fun/profile/{addr}"
+        if not u or not u.get("username"):
+            return f' · <a href="{link}">pump.fun</a>: chưa đặt tên'
+        fol = u.get("followers")
+        fol = f" · {fol:,} người theo dõi".replace(",", ".") if isinstance(fol, int) and fol > 0 else ""
+        return f' · pump.fun: <a href="{link}"><b>{escape(str(u["username"]))}</b></a>{fol}'
+
     head = LEVEL_VI.get(a.get("level"), a.get("level", ""))
     if a.get("n_wallets"):
         head += f" ×{a['n_wallets']} ví" + ("" if a.get("level") == "hold" else " cùng vào")
@@ -886,12 +905,12 @@ def alert_text(a: dict, tickers: dict | None = None) -> str:
                      f'<a href="https://pump.fun/coin/{m}">pump.fun</a> · '
                      f'<a href="https://solscan.io/token/{m}">Solscan</a>')
     if a.get("to"):
-        lines.append(f"Chuyển tới: <code>{a['to']}</code>")
+        lines.append(f"Chuyển tới: <code>{a['to']}</code>{who(a['to'])}")
     if a.get("from"):
-        lines.append(f"Từ: <code>{a['from']}</code>")
+        lines.append(f"Từ: <code>{a['from']}</code>{who(a['from'])}")
     if a.get("sol"):
         lines.append(f"SOL: {a['sol']}")
-    lines.append(f"Ví: <code>{a['wallet']}</code> ({escape(a.get('why') or '')})")
+    lines.append(f"Ví: <code>{a['wallet']}</code>{who(a['wallet'])} ({escape(a.get('why') or '')})")
     lines.append(f'<a href="https://solscan.io/tx/{a.get("sig")}">giao dịch</a>')
     if a.get("paper") == "open":
         lines.append("📄 Paper: đã vào lệnh giả $500 (theo dõi 24 giờ trên dashboard)")

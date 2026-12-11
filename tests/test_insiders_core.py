@@ -1851,3 +1851,18 @@ def test_paused_stream_never_opens_the_socket(tmp_path):
     stop.set()
     th.join(5)
     assert opened == [] and vs.stat["connected"] is False
+
+
+def test_alert_text_shows_the_pumpfun_name_of_each_wallet():
+    """Every wallet line of a Telegram alert says who it is on pump.fun (profile link), or that it has no name."""
+    W1, W2 = "2CWtQCD8zbUgjc74ANCKXynwUhEaK1RNteUh1zuWzkJP", "9PjVeywZNMR8prDYZy29eDxeQdEcsP52dwXyKi6LEZMc"
+    a = {"level": "vip", "kind": "SEND", "wallet": W1, "to": W2, "why": "DEEP", "sig": "S", "mint": "M" * 32}
+    profiles = {W1: {"username": "ronnie<b>", "followers": 1234}}
+    txt = WT.alert_text(a, {}, lambda w: profiles.get(w))
+    assert f'Ví: <code>{W1}</code> · pump.fun: <a href="https://pump.fun/profile/{W1}"><b>ronnie&lt;b&gt;</b></a> · 1.234 người theo dõi' in txt
+    assert f'Chuyển tới: <code>{W2}</code> · <a href="https://pump.fun/profile/{W2}">pump.fun</a>: chưa đặt tên' in txt
+
+    def broken(w):
+        raise TimeoutError
+    assert "chưa đặt tên" in WT.alert_text(a, {}, broken)                  # a failed lookup never blocks the alert
+    assert "pump.fun/profile" not in WT.alert_text(a, {})                 # no lookup given: the old text
