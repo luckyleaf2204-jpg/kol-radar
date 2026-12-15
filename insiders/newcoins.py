@@ -715,11 +715,17 @@ class Engine:
                    "rowid != (SELECT o.rowid FROM nc_obs o WHERE o.mint = nc_obs.mint ORDER BY o.migrated DESC, o.t DESC LIMIT 1)))"),
     )
 
+    def _ret_pos(self) -> dict:
+        """Where each table's pass stands, kept in the settings: a restart goes on from there (2026-12-15)."""
+        if "_ret_at" not in self.__dict__:
+            self._ret_at = {k: int(v) for k, v in (self.s.get("nc_ret_at") or {}).items()}
+        return self._ret_at
+
     def _retention_side(self, now: float) -> dict:
         """nc_signal / nc_obs rows older than KEEP_SIDE_S, in small batches. Each table remembers how far it got, so the
         hourly pass reads only what has aged since the last one (a restart reads the old part once again)."""
         cut, out = now - KEEP_SIDE_S, {}
-        at = self.__dict__.setdefault("_ret_at", {})
+        at = self._ret_pos()
         for table, cond in self.RET_SIDE:
             n = 0
             with self.s.lock:
@@ -741,6 +747,7 @@ class Engine:
                 time.sleep(0.05)
             if lo is not None:
                 at[table] = first_young if first_young is not None else lo
+                self.s.put("nc_ret_at", at)
             out[table] = n
         return out
 
@@ -757,7 +764,7 @@ class Engine:
             lo, top = self.s.db.execute("SELECT MIN(rowid), MAX(rowid) FROM nc_trade").fetchone()
         # 2026-12-15: start where the last pass met its first younger row. The kept Smart Money rows spread over 63 M
         # rowids, and reading all of them again every hour took > 10 min of disk each time (a restart does it once).
-        at, first_young = self.__dict__.setdefault("_ret_at", {}), None
+        at, first_young, steps = self._ret_pos(), None, 0
         if lo is not None:
             lo = max(lo, at.get("nc_trade", lo))
         while lo is not None and lo <= top:                      # rowid ranges: each step reads RET_SPAN rows only
@@ -772,9 +779,14 @@ class Engine:
             if newest is not None and newest > cut + 600:       # rows are stored in time order: the rest is newer
                 break
             lo = hi + 1
+            steps += 1
+            if steps % 200 == 0 and first_young is None:         # all before lo is done: a restart does not read it again
+                at["nc_trade"] = lo
+                self.s.put("nc_ret_at", at)
             time.sleep(0.05 if cur.rowcount < 100 else 0.2)     # the page and the stream get the lock in between
         if lo is not None:
             at["nc_trade"] = first_young if first_young is not None else lo
+            self.s.put("nc_ret_at", at)
         with self.s.lock:
             old = [r[0] for r in self.s.db.execute("SELECT mint FROM nc_coin WHERE t_create < ? AND buyers < 3 AND signals = '[\"NEW\"]'",
                                                    (now - KEEP_QUIET_COINS_S,))]
