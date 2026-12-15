@@ -1857,12 +1857,26 @@ def test_alert_text_shows_the_pumpfun_name_of_each_wallet():
     """Every wallet line of a Telegram alert says who it is on pump.fun (profile link), or that it has no name."""
     W1, W2 = "2CWtQCD8zbUgjc74ANCKXynwUhEaK1RNteUh1zuWzkJP", "9PjVeywZNMR8prDYZy29eDxeQdEcsP52dwXyKi6LEZMc"
     a = {"level": "vip", "kind": "SEND", "wallet": W1, "to": W2, "why": "DEEP", "sig": "S", "mint": "M" * 32}
-    profiles = {W1: {"username": "ronnie<b>", "followers": 1234}}
+    profiles = {W1: {"username": "ronnie<b>", "followers": 1234}, W2: {}}
     txt = WT.alert_text(a, {}, lambda w: profiles.get(w))
-    assert f'Ví: <code>{W1}</code> · pump.fun: <a href="https://pump.fun/profile/{W1}"><b>ronnie&lt;b&gt;</b></a> · 1.234 người theo dõi' in txt
-    assert f'Chuyển tới: <code>{W2}</code> · <a href="https://pump.fun/profile/{W2}">pump.fun</a>: chưa đặt tên' in txt
+    assert f'Ví: <a href="https://pump.fun/profile/{W1}"><b>ronnie&lt;b&gt;</b></a> · 1.234 người theo dõi\n<code>{W1}</code>' in txt
+    assert f'Chuyển tới: <a href="https://pump.fun/profile/{W2}">chưa đặt tên trên pump</a>\n<code>{W2}</code>' in txt
 
     def broken(w):
         raise TimeoutError
-    assert "chưa đặt tên" in WT.alert_text(a, {}, broken)                  # a failed lookup never blocks the alert
+    t = WT.alert_text(a, {}, broken)                                       # a failed lookup never blocks the alert,
+    assert "chưa tra được tên" in t and "chưa đặt tên" not in t            # and is not reported as "no name"
     assert "pump.fun/profile" not in WT.alert_text(a, {})                 # no lookup given: the old text
+
+
+def test_saved_pump_names_come_first_and_a_refused_lookup_is_not_a_missing_name(tmp_path):
+    from insiders.pumpinfo import PumpInfo
+    f = tmp_path / "n.json"
+    f.write_text('{"A": "wanlobster13313", "B": ""}', encoding="utf-8")
+
+    def refused(url):
+        raise OSError("403")
+    get = WT.pump_names(PumpInfo(get=refused), f)
+    assert get("A") == {"username": "wanlobster13313"} and get("B") == {} and get("C") is None
+    assert WT.pump_names(PumpInfo(get=lambda u: None), f)("C") == {}       # answered: no profile
+    assert WT.pump_names()("2CWtQCD8zbUgjc74ANCKXynwUhEaK1RNteUh1zuWzkJP")["username"] == "wanlobster13313"

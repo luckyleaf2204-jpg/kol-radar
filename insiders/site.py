@@ -472,7 +472,9 @@ def win_alert(send, prefix: str, min_sol: float = 0.0, max_mc: float | None = No
         if max_mc is not None and (not mc or mc > max_mc):
             return
         sent.add(mint)
-        lines = "\n".join(f"• <b>{v[1]}</b>: {v[2]}" for v in sorted(group.values(), key=lambda v: v[0]))
+        from insiders.watch import pump_link, pump_names
+        names = pump_names()
+        lines = "\n".join(f"• {pump_link(w, names)} ({v[1]}): {v[2]}" for w, v in sorted(group.items(), key=lambda x: x[1][0]))
         send(f"🟢 <b>{len(group)} ví theo dõi cùng mua</b> {symbol or mint[:6]} · https://pump.fun/coin/{mint}\n{lines}\n"
              f"Các ví này mua sớm nhiều coin từng lên ≥ $5M. Chỉ là cảnh báo, không phải lời khuyên mua.")
     return note
