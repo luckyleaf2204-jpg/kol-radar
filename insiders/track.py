@@ -323,6 +323,28 @@ def checkpoint(db) -> tuple | None:
         return None
 
 
+class _Conn(sqlite3.Connection):
+    """2026-12-15: a write refused with "database is locked" leaves the transaction Python opened for it open. The next
+    read then pins its snapshot: the WAL cannot be folded any more (4.7 GB on 12-03) and every later write of this
+    connection fails too. A statement that fails while opening its own transaction now closes it again; a batch that was
+    already open is left to its caller."""
+
+    def _run(self, fn, sql, args):
+        was = self.in_transaction
+        try:
+            return fn(sql, *args)
+        except sqlite3.Error:
+            if not was and self.in_transaction:
+                self.rollback()
+            raise
+
+    def execute(self, sql, *args):
+        return self._run(super().execute, sql, args)
+
+    def executemany(self, sql, *args):
+        return self._run(super().executemany, sql, args)
+
+
 class Store:
     """Thread-safe SQLite store; every schema change is a numbered migration (never a dropped table)."""
 
@@ -330,7 +352,7 @@ class Store:
         self.path, self.now = str(path), now
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
+        self.db = sqlite3.connect(self.path, check_same_thread=False, timeout=30, factory=_Conn)
         self.db.row_factory = sqlite3.Row
         self.lock = threading.RLock()
         with self.lock:
