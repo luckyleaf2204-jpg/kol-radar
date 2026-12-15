@@ -53,8 +53,10 @@ NOTIFY_NEW_KINDS = {k.strip().upper() for k in (os.environ.get("WATCH_NOTIFY_NEW
 NEW_GROUP_MAX_AGE_S = float(os.environ.get("WATCH_NEW_GROUP_MAX_AGE_S") or 3600)
 # owner 2026-12-02: priority groups (the DEEP / STANK / MACCA caller chain of @RonnieRiches): any buy / receive / create
 # by their wallets (or wallets they fund) is sent at once, from GROUP_MIN_SOL and whatever the coin's age
-NOTIFY_GROUPS = {g.strip().upper() for g in (os.environ.get("WATCH_NOTIFY_GROUPS") or "DEEP").split(",") if g.strip()}
+NOTIFY_GROUPS = {g.strip().upper() for g in (os.environ.get("WATCH_NOTIFY_GROUPS") or "DEEP,DEVNET").split(",") if g.strip()}
 GROUP_MIN_SOL = float(os.environ.get("WATCH_GROUP_MIN_SOL") or 1.0)
+GROUP_TITLE = {"DEEP": "NHÓM DEEP (Ronnie: STANK → MACCA → DEEP)", "DEVNET": "MẠNG DEV (SQI / SCINU / QBTC / COGE / Vibed)"}
+NOTIFY_MAX_AGE_S = float(os.environ.get("WATCH_NOTIFY_MAX_AGE_S") or 1800)   # a trade found late by a backfill: page only
 GROUP_KINDS = {"BUY", "RECEIVE", "CREATE", "GROUPBUY", "VIPSTRONG"}
 RUG_MAX_BUYERS = int(os.environ.get("RUG_MAX_BUYERS") or 15)
 RUG_MIN_COINS = int(os.environ.get("RUG_MIN_COINS") or 2)
@@ -763,7 +765,10 @@ class Watcher:
         by a rug maker (rug_dev hook) drops that wallet from the list instead."""
         rug, todo = getattr(self, "rug_dev", None), []
         for a in alerts:
-            if a.get("kind") == "CREATE" and rug is not None and a.get("wallet"):
+            if a.get("ts") and self.now() - a["ts"] > NOTIFY_MAX_AGE_S:
+                self.state["notify_stale"] = self.state.get("notify_stale", 0) + 1
+                continue
+            if a.get("kind") == "CREATE" and rug is not None and a.get("wallet") and not is_priority(a):
                 try:
                     why = rug(a["wallet"], a.get("mint"))
                 except Exception:
@@ -786,7 +791,7 @@ class Watcher:
         for a in todo[:15]:
             text = alert_text(a, self.tickers)
             if is_priority(a):
-                text = f"🐋 <b>NHÓM {a['grp'].split(':', 1)[1]} (Ronnie: STANK → MACCA → DEEP)</b>\n" + text
+                text = f"🐋 <b>{GROUP_TITLE.get(a['grp'][6:].upper(), 'NHÓM ' + a['grp'][6:])}</b>\n" + text
             sent += bool(self.notify(text))
         if len(todo) > 15:
             self.notify(f"… và {len(todo) - 15} cảnh báo khác trên dashboard")

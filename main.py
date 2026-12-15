@@ -16,6 +16,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
+from insiders import quota  # noqa: E402
+
+PUBLIC_ONLY = quota.guard()                  # Helius credits used up: public RPC from here on (before the other imports)
 from insiders.site import run_forever  # noqa: E402
 
 
@@ -27,6 +30,11 @@ def main():
     a = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
+    if PUBLIC_ONLY:
+        print("[insiders] Helius hết quota: dùng RPC / websocket công khai", flush=True)
+    else:
+        import threading
+        threading.Thread(target=quota.watch, daemon=True, name="helius-quota").start()
     run_forever(host=a.host, port=a.port, watch=not a.no_watch)
 
 

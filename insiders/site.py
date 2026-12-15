@@ -169,6 +169,7 @@ def make_handler(svc: InsiderService, access_code: str | None, health: dict, cal
                                     "rpc_throttled": getattr(v.rpc, "throttled", None),
                                     "rpc_gap_s": getattr(v.rpc, "gap_s", None),
                                     "children": len(v.state.get("children") or {}),
+                                    "prio": getattr(v, "prio_stat", None),
                                     "parked_under_min_sol": sum(1 for k in (v.state.get("children") or {}).values() if k.get("bal") is not None and k["bal"] < getattr(__import__("insiders.vip", fromlist=["CHILD_MIN_SOL"]), "CHILD_MIN_SOL", 0)),
                                     "focus": getattr(v, "focus", None) or ["ALL"], "base": len(getattr(v, "base", {}) or {}),
                                     "children_seed": sum(1 for x in (v.state.get("children") or {}).values() if x.get("seed")),

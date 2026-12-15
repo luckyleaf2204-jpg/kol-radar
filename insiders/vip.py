@@ -81,6 +81,9 @@ QUIET_EVERY = 4
 # well (a second net for pushes the socket misses), faster, and quiet wallets too. Turns itself off after TURBO_MAX_S.
 TURBO_MAX_S = float(os.environ.get("INSIDER_TURBO_MAX_S") or 3 * 3600)
 TURBO_GAP_S = 0.025 if _HELIUS else 0.3
+PRIO_MAX, PRIO_BACK_S = 45, 1800.0                               # priority groups: own poller (prio_forever)
+PRIO_GAP_S = float(os.environ.get("INSIDER_PRIO_GAP_S") or (0.05 if _HELIUS else 0.5))
+PRIO_EVERY_S = float(os.environ.get("INSIDER_PRIO_EVERY_S") or 15)
 POLL_LIMIT = 20                                                  # signatures read per wallet per round
 # B2 backfill: after a start, a socket reconnect or a resume (and every CATCHUP_EVERY_S) every wallet on the socket is
 # read back to its checkpoint (poll_last), 1000 signatures a page; past the page cap the rest is an explicit gap
@@ -165,6 +168,7 @@ class VipStream:
         self.rpc = rpc or _rpc(0.05 if _HELIUS else 0.2)
         self.connect = connect
         self.state = watcher.state.setdefault("vip", {"children": {}, "events": 0})
+        self.prio_stat = {"rounds": 0, "wallets": 0, "new": 0, "errors": 0, "overflow": 0, "last": None, "error": None}
         self.focus = [g.strip().upper() for g in (focus or "").split(",") if g.strip()] if isinstance(focus, str) else focus
         self.base = vip_list(result, self.focus)
         self.seen = deque(maxlen=5000)
@@ -319,7 +323,53 @@ class VipStream:
             bots = set()
         base = sorted((a for a in ws if a in self.base), key=lambda a: (a in bots, -(seen.get(a) or 0)))
         kids = sorted((a for a in ws if a not in self.base), key=lambda a: a in bots)
-        return [a for a in base + kids if a not in self.ws_refused][:WS_MAX]
+        prio = set(self.prio_set())                        # the owner's priority groups never lose their live slot
+        return [a for a in sorted(base + kids, key=lambda a: a not in prio) if a not in self.ws_refused][:WS_MAX]
+
+    def prio_set(self) -> list[str]:
+        """Followed wallets of the priority groups (watch.NOTIFY_GROUPS): listed ones, then the newest they funded."""
+        ws, kids = self.wallets(), self.state.get("children", {})
+        mine = [a for a in ws if (g := self.family(a)).startswith("group:") and g[6:].upper() in W.NOTIFY_GROUPS]
+        return sorted(mine, key=lambda a: (a not in self.base, -((kids.get(a) or {}).get("since") or 0)))[:PRIO_MAX]
+
+    def prio_round(self, rpc, last: dict) -> int:
+        """One pass over prio_set(), apart from the general poller and its backlog: what is new since the last pass (a
+        wallet seen for the first time: its last PRIO_BACK_S) goes to handle(), which drops what the socket already had."""
+        n = 0
+        for a in self.prio_set():
+            try:
+                sigs = rpc("getSignaturesForAddress", [a, {"limit": POLL_LIMIT}]) or []
+            except Exception as e:
+                self.prio_stat.update(errors=self.prio_stat["errors"] + 1, error=redact(type(e).__name__ + ": " + str(e)[:60]))
+                continue
+            prev, fresh = last.get(a), []
+            for x in sigs:
+                if x["signature"] == prev or (prev is None and self.now() - (x.get("blockTime") or 0) > PRIO_BACK_S):
+                    break
+                if x.get("err") is None:
+                    fresh.append(x["signature"])
+            if prev is not None and len(fresh) >= POLL_LIMIT:
+                self.prio_stat["overflow"] += 1                # more than one page since the last pass
+            new = [s for s in reversed(fresh) if s not in self.seen]
+            self._run_items([(a, s, self.now(), "prio") for s in new])
+            n += len(new)
+            if sigs:
+                last[a] = sigs[0]["signature"]
+        self.prio_stat.update(rounds=self.prio_stat["rounds"] + 1, new=self.prio_stat["new"] + n, last=self.now(),
+                              wallets=len(self.prio_set()))
+        return n
+
+    def prio_forever(self, stop: threading.Event) -> None:
+        rpc, last = _rpc(PRIO_GAP_S), {}
+        while not stop.is_set():
+            t0 = time.monotonic()
+            try:
+                if not self.paused():
+                    self.prio_round(rpc, last)
+                    self.prio_stat["round_s"] = round(time.monotonic() - t0, 1)
+            except Exception as e:                             # the loop never dies
+                self.prio_stat["error"] = redact(f"{type(e).__name__}: {str(e)[:60]}")
+            stop.wait(max(1.0, PRIO_EVERY_S - (time.monotonic() - t0)))
 
     def group(self, wallet: str) -> str:
         """Display group. Parent links are walked, not recursed: a pruned wallet that is later funded by its own
@@ -1175,7 +1225,7 @@ class VipStream:
                 "list": [{"wallet": a, "why": why, **self.info(a)} for a, why in list(ws.items())[:MAX_WALLETS]],
                 "removed": sorted(({"wallet": a, **v} for a, v in (self.state.get("removed") or {}).items()),
                                   key=lambda x: -(x.get("ts") or 0))[:150],
-                "sol_usd": self.sol_usd, "focus": self.focus or ["ALL"], "poll": self.pstat, "turbo_until": self.state.get("turbo_until") or 0,
+                "sol_usd": self.sol_usd, "focus": self.focus or ["ALL"], "poll": self.pstat, "prio": self.prio_stat, "turbo_until": self.state.get("turbo_until") or 0,
                 "turbo": self.turbo(), "turbo_max_s": TURBO_MAX_S, "paused": self.paused(), "paused_at": self.state.get("paused_at") or 0, "child_min_sol": CHILD_MIN_SOL,
                 "parked": sum(1 for a, v in self.state["children"].items() if self._alive(a, v) and not self._rich(v)), "ws_max": WS_MAX, "refused": len(self.ws_refused), "provider": PROVIDER,
                 "max_wallets": MAX_WALLETS, "adopt_min_sol": ADOPT_MIN_SOL, "strong_window_s": STRONG_WINDOW_S,
@@ -1186,4 +1236,5 @@ class VipStream:
         th = threading.Thread(target=lambda: asyncio.run(self.run(stop)), daemon=True)
         th.start()
         threading.Thread(target=self.poll_forever, args=(stop,), daemon=True).start()
+        threading.Thread(target=self.prio_forever, args=(stop,), daemon=True, name="vip-prio").start()
         return th
