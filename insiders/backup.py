@@ -19,7 +19,9 @@ from pathlib import Path
 
 FILES = ("insider_watch.json", "insiders_track.db")
 KEEP = int(os.environ.get("INSIDER_BACKUP_KEEP") or 2)    # 2026-11-26: 2 (was 10) - each copy is the whole database
-RESERVE_BYTES = int(float(os.environ.get("INSIDER_BACKUP_RESERVE_GB") or 0.5) * 1e9)   # left free for the live database
+# left free for the live database. 2026-12-15: 3 GB (was 0.5): dbwatch restarts the process below 2 GB free, so a copy
+# that left less than that put the service in a restart loop (2026-12-13, ~36 restarts)
+RESERVE_BYTES = int(float(os.environ.get("INSIDER_BACKUP_RESERVE_GB") or 3.0) * 1e9)
 DIR = "backups"
 
 

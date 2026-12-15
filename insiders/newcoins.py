@@ -46,6 +46,7 @@ SMART_COHORTS = tuple(x.strip().upper() for x in (os.environ.get("SMART_COHORTS"
 # trades of a coin's first 120 minutes, kept 12 h (disk, 2026-11-26; was 2 days); Smart Money trades (smart=1) are kept
 KEEP_TRADES_S = float(os.environ.get("NC_KEEP_TRADES_H") or 12) * 3600
 KEEP_QUIET_COINS_S = 3 * 86400
+KEEP_SIDE_S = float(os.environ.get("NC_KEEP_SIDE_DAYS") or 14) * 86400   # nc_signal / nc_obs (owner 2026-12-15)
 HORIZONS = (("15m", 900), ("1h", 3600), ("2h", 7200), ("6h", 21600), ("24h", 86400))
 LAUNCH_PRICE = 30 / 1_073_000_000                          # SOL per token on a fresh standard pump.fun SOL curve
 LATE_S = 300                                               # a snapshot taken > 5 min after its mark is "late" (e.g. restart)
@@ -704,6 +705,44 @@ class Engine:
         c.dirty = False
 
     RET_SPAN = 5000
+    RET_SIDE_SPAN = 2000
+    # old rows of the two side tables (owner 2026-12-15). nc_obs also holds the ATH and the graduation flag of old coins
+    # (dev reputation reads MAX(max_price), MAX(migrated) per coin): the rows that carry them stay, the others go.
+    RET_SIDE = (
+        ("nc_signal", "1"),
+        ("nc_obs", "(NOT EXISTS (SELECT 1 FROM nc_coin c WHERE c.mint = nc_obs.mint) OR ("
+                   "rowid != (SELECT o.rowid FROM nc_obs o WHERE o.mint = nc_obs.mint ORDER BY o.max_price DESC, o.t DESC LIMIT 1) AND "
+                   "rowid != (SELECT o.rowid FROM nc_obs o WHERE o.mint = nc_obs.mint ORDER BY o.migrated DESC, o.t DESC LIMIT 1)))"),
+    )
+
+    def _retention_side(self, now: float) -> dict:
+        """nc_signal / nc_obs rows older than KEEP_SIDE_S, in small batches. Each table remembers how far it got, so the
+        hourly pass reads only what has aged since the last one (a restart reads the old part once again)."""
+        cut, out = now - KEEP_SIDE_S, {}
+        at = self.__dict__.setdefault("_ret_at", {})
+        for table, cond in self.RET_SIDE:
+            n = 0
+            with self.s.lock:
+                lo, top = self.s.db.execute(f"SELECT MIN(rowid), MAX(rowid) FROM {table}").fetchone()
+            if lo is not None:
+                lo = max(lo, at.get(table, lo))
+            first_young = None                                   # where the next pass starts
+            while lo is not None and lo <= top:
+                hi = lo + self.RET_SIDE_SPAN - 1
+                with self.s.lock:
+                    n += self.s.db.execute(f"DELETE FROM {table} WHERE rowid BETWEEN ? AND ? AND t < ? AND {cond}", (lo, hi, cut)).rowcount
+                    newest = self.s.db.execute(f"SELECT MAX(t) FROM {table} WHERE rowid BETWEEN ? AND ?", (lo, hi)).fetchone()[0]
+                    self.s.db.commit()
+                if newest is not None and newest >= cut:
+                    first_young = lo if first_young is None else first_young
+                    if newest > cut + 2 * 86400:                 # rows are nearly in time order: the rest is newer
+                        break
+                lo = hi + 1
+                time.sleep(0.05)
+            if lo is not None:
+                at[table] = first_young if first_young is not None else lo
+            out[table] = n
+        return out
 
     def retention(self, now: float) -> None:
         """Bounded disk: raw trades kept KEEP_TRADES_S (Smart Money trades forever); quiet coins (< 3 buyers, NEW only)
@@ -738,10 +777,11 @@ class Engine:
                 self.s.db.execute(f"DELETE FROM nc_signal WHERE mint IN ({q})", part)
                 self.s.db.commit()
             time.sleep(0.05)
+        side = self._retention_side(now)
         with self.s.lock:
             from insiders.track import checkpoint
             self.stat["wal_checkpoint"] = checkpoint(self.s.db)
-        self.stat["retention"] = {"t": now, "trades": n_tr, "coins": len(old), "s": round(self.now() - now, 1)}
+        self.stat["retention"] = {"t": now, "trades": n_tr, "coins": len(old), "side": side, "s": round(self.now() - now, 1)}
 
     def metrics(self) -> dict:
         def pct(d, p):

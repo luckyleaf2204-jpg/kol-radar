@@ -44,3 +44,38 @@ def test_step_runs_retention_in_a_side_thread(tmp_path, monkeypatch):
     e.step([])
     assert e._ret_busy and e.last_retention == NOW          # step returned while the retention is still running
     done.set()
+
+
+def test_old_signals_go_and_old_observations_keep_the_ath_and_graduation(tmp_path, monkeypatch):
+    """Owner 2026-12-15: nc_signal / nc_obs older than 14 days go, but MAX(max_price) / MAX(migrated) per coin do not change."""
+    from insiders.newcoins import KEEP_SIDE_S
+    now = 40 * 86400.0
+    monkeypatch.setattr(Engine, "RET_SIDE_SPAN", 2)
+    st = T.Store(tmp_path / "insiders_track.db")
+    old, new = now - KEEP_SIDE_S - 5 * 86400, now - 86400
+    for m, t in (("a", old), ("b", old), ("n", new)):
+        st.db.execute("INSERT INTO nc_coin (mint, t_create, buyers, signals) VALUES (?, ?, 9, '[]')", (m, t))
+        for k in ("NEW", "RISK"):
+            st.db.execute("INSERT INTO nc_signal (mint, kind, t) VALUES (?, ?, ?)", (m, k, t))
+    obs = [("a", "15m", old, 1.0, 0), ("a", "1h", old + 9, 5.0, 0), ("a", "24h", old + 99, 5.0, 0),
+           ("b", "15m", old, 7.0, 0), ("b", "1h", old + 9, 3.0, 1), ("b", "2h", old + 10, None, 0),
+           ("gone", "15m", old, 2.0, 0), ("n", "15m", new, 1.0, 0), ("n", "1h", new + 9, 2.0, 0)]
+    st.db.executemany("INSERT INTO nc_obs (mint, horizon, t, max_price, migrated) VALUES (?,?,?,?,?)", obs)
+    st.db.commit()
+    agg = "SELECT mint, MAX(max_price) mx, MAX(migrated) g FROM nc_obs WHERE mint != 'gone' GROUP BY mint ORDER BY mint"
+    before = [tuple(r) for r in st.db.execute(agg)]
+    e = Engine(st, now=lambda: now)
+    e.retention(now)
+    assert [tuple(r) for r in st.db.execute(agg)] == before
+    left = {(r["mint"], r["horizon"]) for r in st.q("SELECT mint, horizon FROM nc_obs")}
+    assert left == {("a", "24h"), ("b", "15m"), ("b", "1h"), ("n", "15m"), ("n", "1h")}
+    assert {r["mint"] for r in st.q("SELECT mint FROM nc_signal")} == {"n"}
+    assert e.stat["retention"]["side"] == {"nc_signal": 4, "nc_obs": 4}
+    e.retention(now + 20 * 86400)                            # later the young ones age too: the pass resumes, the ATH row stays
+    assert [tuple(r) for r in st.db.execute(agg)] == before
+    assert st.q("SELECT COUNT(*) n FROM nc_signal")[0]["n"] == 0
+
+
+def test_a_backup_leaves_more_free_than_the_disk_guard_needs():
+    from insiders import backup as B, dbwatch as D
+    assert B.RESERVE_BYTES > D.MIN_FREE_BYTES + (500 << 20)
