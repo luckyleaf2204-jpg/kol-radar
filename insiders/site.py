@@ -1023,7 +1023,8 @@ def disk(sdir: Path) -> dict:
     try:
         u = shutil.disk_usage(sdir)
         db = sum(f.stat().st_size for f in Path(sdir).glob("insiders_track.db*") if f.is_file())
-        bk = sum(f.stat().st_size for f in (Path(sdir) / "backups").rglob("*") if f.is_file()) if (Path(sdir) / "backups").is_dir() else 0
+        from insiders.backup import root_dir
+        bk = sum(f.stat().st_size for f in root_dir(sdir).rglob("*") if f.is_file()) if root_dir(sdir).is_dir() else 0
         return {"disk_total_gb": round(u.total / 1e9, 2), "disk_free_gb": round(u.free / 1e9, 2),
                 "db_gb": round(db / 1e9, 3), "backups_gb": round(bk / 1e9, 3)}
     except OSError:

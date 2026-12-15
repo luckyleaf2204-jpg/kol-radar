@@ -25,6 +25,12 @@ RESERVE_BYTES = int(float(os.environ.get("INSIDER_BACKUP_RESERVE_GB") or 3.0) * 
 DIR = "backups"
 
 
+def root_dir(state_dir: str | Path) -> Path:
+    """Where the copies go: INSIDER_BACKUP_DIR (owner 2026-12-15: another disk than the live data), else state_dir/backups."""
+    d = os.environ.get("INSIDER_BACKUP_DIR")
+    return Path(d) if d else Path(state_dir) / DIR
+
+
 def sha256(path: str | Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -69,11 +75,12 @@ def backup(state_dir: str | Path, files=FILES, keep: int = KEEP, reason: str = "
     present = [n for n in files if (state_dir / n).is_file()]
     if not present:
         return None
-    root = state_dir / DIR
+    root = root_dir(state_dir)
+    root.mkdir(parents=True, exist_ok=True)
     if keep > 0:                                               # room first: the oldest copies beyond keep - 1 go (one stays);
         prune(root, max(1, keep - 1))                          # keep=0 (pre-restore) never prunes anything
     need = needed_bytes(state_dir, present)
-    free = shutil.disk_usage(state_dir).free
+    free = shutil.disk_usage(root).free                        # of the disk that takes the copy
     if free < need * 1.1 + RESERVE_BYTES:                      # a copy must never fill the disk the live database needs
         raise RuntimeError(f"không đủ dung lượng để sao lưu: cần ~{need / 1e9:.2f} GB + dự phòng {RESERVE_BYTES / 1e9:.1f} GB, "
                            f"còn trống {free / 1e9:.2f} GB")
@@ -123,7 +130,7 @@ def prune(root: str | Path, keep: int = KEEP) -> list[Path]:
 
 
 def backups(state_dir: str | Path) -> list[dict]:
-    root = Path(state_dir) / DIR
+    root = root_dir(state_dir)
     if not root.is_dir():
         return []
     out = []
