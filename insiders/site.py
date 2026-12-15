@@ -1216,6 +1216,14 @@ def serve(host: str = "127.0.0.1", port: int = 8780, watch: bool = True, svc: In
     code = os.environ.get("APP_ACCESS_CODE") or None
     if host not in ("127.0.0.1", "localhost") and not code:
         print("[insiders] WARNING: public host without APP_ACCESS_CODE: anyone with the URL can read the page", flush=True)
+    ctok, cchat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    from insiders import callwatch
+    if started and ctok and cchat and callwatch.CHANNELS:         # owner 2026-12-15: the caller's public channel
+        import threading
+        from insiders.watch import coin_meta, telegram_sender
+        cw = callwatch.CallWatch(telegram_sender(ctok, cchat), sdir / "callwatch.json", meta=coin_meta)
+        threading.Thread(target=cw.run, args=(threading.Event(),), daemon=True, name="callwatch").start()
+        health["callwatch"] = cw.stat
     callers = None
     if callers_app is not False and (os.environ.get("CALLERS") or "1") != "0":
         callers = callers_app or _callers_app(svc, sdir, start=watch)
