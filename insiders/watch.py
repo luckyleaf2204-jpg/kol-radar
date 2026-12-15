@@ -788,8 +788,7 @@ class Watcher:
         order = {"vipstrong": -1, "vip": 0, "hold": 1, "strong": 2, "high": 3, "medium": 4, "watch": 5, "info": 6}
         todo.sort(key=lambda a: order.get(a.get("level"), 9))
         sent = 0
-        pump = getattr(self, "pump", None)                    # pump.fun profiles (cached 24 h): who each wallet is
-        names = pump_names(pump) if pump is not None else None
+        names = getattr(self, "names", None)                  # insiders.pumpname: who each wallet is
         for a in todo[:15]:
             text = alert_text(a, self.tickers, names)
             if is_priority(a):
@@ -874,49 +873,11 @@ KIND_VI = {"GROUPBUY": "cả nhóm cùng mua một coin (≥ 3 ví cùng nhóm t
            "VIPSTRONG": "≥ 2 ví đặc biệt cùng mua / nhận coin này (≥ 4 SOL mỗi ví)", "SELL": "bán coin", "SEND": "chuyển token đi", "SOL_IN": "nhận SOL", "HOLD": "≥ 2 ví nhóm mua ≥ 4 SOL và vẫn giữ sau 10 phút", "CREATE": "tạo coin mới", "BUY": "mua coin mới", "RECEIVE": "nhận coin mới", "FUND": "nạp SOL cho ví mới"}
 
 
-# pump.fun refuses programs since 12-2026 (HTTP 403 "Client not allowed"): names of the followed wallets read by hand in
-# a browser (2026-12-15); "" = the profile exists without a name
-NAMES_FILE = Path(__file__).with_name("pump_names.json")
-
-
-def pump_names(pump=None, path: Path = NAMES_FILE):
-    """address -> {"username", ...}, {} (looked up: no name), or None (could not be looked up: never said 'no name')."""
-    try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        saved = {}
-
-    def get(addr: str):
-        if addr in saved:
-            return {"username": saved[addr]} if saved[addr] else {}
-        if pump is None:
-            return None
-        miss = pump.stat.get("missing", 0)
-        u = pump.user(addr)
-        return u or ({} if pump.stat.get("missing", 0) > miss else None)
-    return get
-
-
-def pump_link(addr: str, names) -> str:
-    from html import escape
-    try:
-        u = names(addr)
-    except Exception:
-        u = None
-    link = f"https://pump.fun/profile/{addr}"
-    if u is None:
-        return f'<a href="{link}">chưa tra được tên (bấm xem)</a>'
-    if not u.get("username"):
-        return f'<a href="{link}">chưa đặt tên trên pump</a>'
-    fol = u.get("followers")
-    fol = f" · {fol:,} người theo dõi".replace(",", ".") if isinstance(fol, int) and fol > 0 else ""
-    return f'<a href="{link}"><b>{escape(str(u["username"]))}</b></a>{fol}'
-
-
 def alert_text(a: dict, tickers: dict | None = None, names=None) -> str:
     """One alert as a Telegram HTML message (addresses in <code>, links to DexScreener / pump.fun / Solscan).
     names: address -> pump.fun profile ({'username', 'followers'} or None); each wallet line then says who it is."""
     from html import escape
+    from insiders import pumpname
     tickers = tickers or {}
 
     def who(addr: str) -> str:
@@ -924,7 +885,7 @@ def alert_text(a: dict, tickers: dict | None = None, names=None) -> str:
         code = f"<code>{addr}</code>"
         if names is None:
             return code
-        return pump_link(addr, names) + "\n" + code
+        return pumpname.link(addr, names) + "\n" + code
 
     head = LEVEL_VI.get(a.get("level"), a.get("level", ""))
     if a.get("n_wallets"):
@@ -947,6 +908,9 @@ def alert_text(a: dict, tickers: dict | None = None, names=None) -> str:
     if a.get("sol"):
         lines.append(f"SOL: {a['sol']}")
     lines.append(f"👤 Ví: {who(a['wallet'])} ({escape(a.get('why') or '')})")
+    others = [w for w in a.get("holders") or [] if w != a["wallet"]]
+    if others:                                                # "n wallets together": every one of them, not just the last
+        lines.append("Cùng vào:\n" + "\n".join(f"• {who(w)}" for w in others))
     lines.append(f'<a href="https://solscan.io/tx/{a.get("sig")}">giao dịch</a>')
     if a.get("paper") == "open":
         lines.append("📄 Paper: đã vào lệnh giả $500 (theo dõi 24 giờ trên dashboard)")

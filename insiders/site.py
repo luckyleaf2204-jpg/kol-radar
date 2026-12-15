@@ -170,6 +170,7 @@ def make_handler(svc: InsiderService, access_code: str | None, health: dict, cal
                                     "rpc_gap_s": getattr(v.rpc, "gap_s", None),
                                     "children": len(v.state.get("children") or {}),
                                     "prio": getattr(v, "prio_stat", None),
+                                    "names": __import__("insiders.pumpname", fromlist=["shared"]).shared().stat,
                                     "parked_under_min_sol": sum(1 for k in (v.state.get("children") or {}).values() if k.get("bal") is not None and k["bal"] < getattr(__import__("insiders.vip", fromlist=["CHILD_MIN_SOL"]), "CHILD_MIN_SOL", 0)),
                                     "focus": getattr(v, "focus", None) or ["ALL"], "base": len(getattr(v, "base", {}) or {}),
                                     "children_seed": sum(1 for x in (v.state.get("children") or {}).values() if x.get("seed")),
@@ -449,8 +450,20 @@ def esm_get(store, path: str, raw: str, svc=None) -> tuple[int, object]:
     return 404, {"error": "route"}
 
 
+def newcoin_text(a: dict, names) -> str:
+    """SMART_MONEY / HIGH_ALERT / DEV_WATCH as a Telegram message: every wallet with its pump.fun name."""
+    from html import escape
+    from insiders.pumpname import link
+    ws = a.get("wallets") or ([a["wallet"]] if a.get("wallet") else [])
+    why = a.get("why")
+    why = " · ".join(str(x) for x in why) if isinstance(why, (list, tuple)) else str(why or "")
+    sol = f" · mua {a['sol']:.2f} SOL" if isinstance(a.get("sol"), (int, float)) and len(ws) == 1 else ""
+    return (f"<b>{a['kind']}</b> {escape(str(a.get('symbol') or ''))} phút {a['minute']:.1f} https://pump.fun/coin/{a['mint']}"
+            + "".join(f"\n👤 {link(w, names)}{sol}\n<code>{w}</code>" for w in ws[:10]) + (f"\n{escape(why)}" if why else ""))
+
+
 def win_alert(send, prefix: str, min_sol: float = 0.0, max_mc: float | None = None, min_wallets: int = 2,
-              window_s: float = 1800.0, now=time.time):
+              window_s: float = 1800.0, now=time.time, names=None):
     """Owner 2026-12-03: Telegram only when >= min_wallets DIFFERENT copied wallets (the winner wallets and cupsey)
     bought the same coin within window_s; one line per coin, sent at the buy that completes the group. Owner same day
     (later): only buys >= min_sol count (WIN_ALERT_MIN_SOL, 2 SOL; a DEX buy by its USD value). Owner 2026-11-30 still
@@ -472,9 +485,9 @@ def win_alert(send, prefix: str, min_sol: float = 0.0, max_mc: float | None = No
         if max_mc is not None and (not mc or mc > max_mc):
             return
         sent.add(mint)
-        from insiders.watch import pump_link, pump_names
-        names = pump_names()
-        lines = "\n".join(f"• {pump_link(w, names)} ({v[1]}): {v[2]}" for w, v in sorted(group.items(), key=lambda x: x[1][0]))
+        from insiders.pumpname import link
+        who = (lambda w: link(w, names) + " ") if names else (lambda w: "")
+        lines = "\n".join(f"• {who(w)}<b>{v[1]}</b>: {v[2]}" for w, v in sorted(group.items(), key=lambda x: x[1][0]))
         send(f"🟢 <b>{len(group)} ví theo dõi cùng mua</b> {symbol or mint[:6]} · https://pump.fun/coin/{mint}\n{lines}\n"
              f"Các ví này mua sớm nhiều coin từng lên ≥ $5M. Chỉ là cảnh báo, không phải lời khuyên mua.")
     return note
@@ -823,9 +836,11 @@ def open_newcoins(sdir: Path, on: bool):
         from insiders.watch import telegram_sender
         send = telegram_sender(tok, chat)
 
+        from insiders import pumpname
+        later = pumpname.Sender(send)
+
         def alert(a):
-            send(f"<b>{a['kind']}</b> {a.get('symbol') or ''} phút {a['minute']:.1f} https://pump.fun/coin/{a['mint']}"
-                 + (f"\n{a['why']}" if a.get("why") else ""))
+            later(lambda: newcoin_text(a, pumpname.shared().get))
     eng = N.Engine(Store(sdir / "insiders_track.db"), alert=alert)
     stream = N.Stream(eng)
     stop = threading.Event()
@@ -1248,9 +1263,11 @@ def serve(host: str = "127.0.0.1", port: int = 8780, watch: bool = True, svc: In
         eng.copywatch.on_buy = eng.copy_hit                     # a buy on any venue (token-list scan) -> paper CP
         tok, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
         if tok and chat and (os.environ.get("WIN_ALERT") or "1") != "0":    # owner 2026-11-30: winner wallets -> Telegram
+            from insiders import pumpname
             from insiders.copytrade import WIN_ALERT_MAX_MC, WIN_ALERT_MIN_SOL, WIN_LABEL
             from insiders.watch import telegram_sender
-            eng.bot.on_copy = win_alert(telegram_sender(tok, chat), WIN_LABEL, WIN_ALERT_MIN_SOL, WIN_ALERT_MAX_MC)
+            eng.bot.on_copy = win_alert(telegram_sender(tok, chat), WIN_LABEL, WIN_ALERT_MIN_SOL, WIN_ALERT_MAX_MC,
+                                         names=pumpname.shared().get)
         health["win_alert"] = eng.bot.on_copy is not None
         health["copy"] = eng.copywatch.stat
         threading.Thread(target=eng.copywatch.run_forever, args=(threading.Event(),), daemon=True, name="copywatch").start()

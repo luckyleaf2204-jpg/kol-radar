@@ -87,6 +87,8 @@ class InsiderService:
                                notify_levels=levels,
                                paper_quote=jupiter_quote if (os.environ.get("INSIDER_PAPER") or "0") == "1" else None,   # off: trace only
                                meta=coin_meta)
+        from insiders import pumpname
+        self.watcher.names = pumpname.shared().get
         self.watch_stop = threading.Event()
         # INSIDER_MODE=vip (default): only the special wallets (45 holders + successors + the wallets they fund),
         # streamed live, plus their balances; =broad: the earlier 1 500-wallet polling as well
