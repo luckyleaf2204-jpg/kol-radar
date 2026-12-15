@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -27,20 +28,22 @@ def _probe(key: str) -> tuple[int, str]:
         return e.code, e.read(300).decode("utf-8", "replace")
 
 
-def exhausted(key: str | None, probe=_probe) -> bool:
-    """True only for the clear answer "quota used up": a short rate limit or a network error is not that."""
-    if not key:
-        return False
-    try:
-        code, body = probe(key)
-    except Exception:
-        return False
-    return code == 429 and "max usage" in body.lower()
+def exhausted(key: str | None, probe=_probe, tries: int = 1, sleep=time.sleep) -> bool:
+    """True only for the clear answer "quota used up": a short rate limit or a network error is not that (the probe is
+    asked again after a network error, up to `tries` times)."""
+    for k in range(tries if key else 0):
+        try:
+            code, body = probe(key)
+            return code == 429 and "max usage" in body.lower()
+        except Exception:
+            if k + 1 < tries:
+                sleep(3)
+    return False
 
 
-def guard(env=os.environ, probe=_probe) -> bool:
+def guard(env=os.environ, probe=_probe, sleep=time.sleep) -> bool:
     """Call before insiders.* is imported (the modules read the key at import). Returns True when the key was dropped."""
-    if not exhausted(env.get("HELIUS_API_KEY"), probe):
+    if not exhausted(env.get("HELIUS_API_KEY"), probe, tries=6, sleep=sleep):
         return False
     env.pop("HELIUS_API_KEY", None)
     env["HELIUS_EXHAUSTED"] = "1"
@@ -51,7 +54,9 @@ def guard(env=os.environ, probe=_probe) -> bool:
 
 def watch(env=os.environ, probe=_probe, every_s: float = EVERY_S, stop: threading.Event | None = None, leave=os._exit) -> None:
     key, stop, n = env.get("HELIUS_API_KEY"), stop or threading.Event(), 0
-    while key and not stop.wait(every_s):
+    k = 0
+    while key and not stop.wait(min(every_s, 60.0) if k < 3 or n else every_s):     # soon after the start, then every_s
+        k += 1
         n = n + 1 if exhausted(key, probe) else 0
         if n >= 2:
             print("[insiders] Helius hết quota: chạy lại với RPC công khai", flush=True)

@@ -12,7 +12,15 @@ def test_only_a_used_up_quota_drops_the_key():
 
     def down(k):
         raise OSError("no network")
-    assert not Q.guard(env, down) and env["HELIUS_API_KEY"] == "k"
+    assert not Q.guard(env, down, sleep=lambda x: None) and env["HELIUS_API_KEY"] == "k"
+    ans = [OSError("hiccup"), (429, "max usage reached")]                        # 12-15: one hiccup kept the dead key
+
+    def flaky(k):
+        a = ans.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+    assert Q.guard({"HELIUS_API_KEY": "k"}, flaky, sleep=lambda x: None)
     assert Q.guard(env, lambda k: (429, "max usage reached")) and "HELIUS_API_KEY" not in env
     assert env["INSIDER_ESM"] == "0" and env["INSIDER_POLL_GAP_S"] == "2"          # a value set by hand wins
     assert not Q.guard({}, lambda k: (429, "max usage reached"))
