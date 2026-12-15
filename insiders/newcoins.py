@@ -755,6 +755,11 @@ class Engine:
         n_tr = 0
         with self.s.lock:
             lo, top = self.s.db.execute("SELECT MIN(rowid), MAX(rowid) FROM nc_trade").fetchone()
+        # 2026-12-15: start where the last pass met its first younger row. The kept Smart Money rows spread over 63 M
+        # rowids, and reading all of them again every hour took > 10 min of disk each time (a restart does it once).
+        at, first_young = self.__dict__.setdefault("_ret_at", {}), None
+        if lo is not None:
+            lo = max(lo, at.get("nc_trade", lo))
         while lo is not None and lo <= top:                      # rowid ranges: each step reads RET_SPAN rows only
             hi = lo + self.RET_SPAN - 1                          # (a LIMIT query re-read the kept Smart Money rows each time)
             with self.s.lock:
@@ -762,10 +767,14 @@ class Engine:
                 newest = self.s.db.execute("SELECT MAX(t) FROM nc_trade WHERE rowid BETWEEN ? AND ?", (lo, hi)).fetchone()[0]
                 self.s.db.commit()
             n_tr += cur.rowcount
+            if newest is not None and newest >= cut and first_young is None:
+                first_young = lo
             if newest is not None and newest > cut + 600:       # rows are stored in time order: the rest is newer
                 break
             lo = hi + 1
             time.sleep(0.05 if cur.rowcount < 100 else 0.2)     # the page and the stream get the lock in between
+        if lo is not None:
+            at["nc_trade"] = first_young if first_young is not None else lo
         with self.s.lock:
             old = [r[0] for r in self.s.db.execute("SELECT mint FROM nc_coin WHERE t_create < ? AND buyers < 3 AND signals = '[\"NEW\"]'",
                                                    (now - KEEP_QUIET_COINS_S,))]

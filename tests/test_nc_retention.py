@@ -79,3 +79,17 @@ def test_old_signals_go_and_old_observations_keep_the_ath_and_graduation(tmp_pat
 def test_a_backup_leaves_more_free_than_the_disk_guard_needs():
     from insiders import backup as B, dbwatch as D
     assert B.RESERVE_BYTES > D.MIN_FREE_BYTES + (500 << 20)
+
+
+def test_the_hourly_trade_pass_resumes_and_misses_nothing(tmp_path, monkeypatch):
+    st = T.Store(tmp_path / "insiders_track.db")
+    monkeypatch.setattr(Engine, "RET_SPAN", 10)
+    old = NOW - KEEP_TRADES_S - 10
+    st.db.executemany("INSERT INTO nc_trade (mint, sig, wallet, buy, t, smart) VALUES ('m', ?, 'w', 1, ?, ?)",
+                      [(f"s{i}", old, 1) for i in range(100)] + [(f"r{i}", NOW - 5 + i / 100, 0) for i in range(35)])
+    st.db.commit()
+    e = Engine(st, now=lambda: NOW)
+    e.retention(NOW)
+    assert st.q("SELECT COUNT(*) n FROM nc_trade")[0]["n"] == 135 and e._ret_at["nc_trade"] == 101   # the old part is not read again
+    e.retention(NOW + KEEP_TRADES_S + 60)
+    assert {r["sig"][0] for r in st.q("SELECT sig FROM nc_trade")} == {"s"}                        # every aged row went
