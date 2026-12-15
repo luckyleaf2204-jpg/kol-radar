@@ -12,7 +12,8 @@ import urllib.request
 
 EVERY_S = 600.0
 # public endpoint: no history backfill tonight-style storms, slower polls, no tracing worker (it would eat the limit)
-PUBLIC_ENV = {"INSIDER_GAP_PAGES": "0", "INSIDER_CATCHUP_PAGES": "1", "INSIDER_POLL_GAP_S": "1.0", "INSIDER_ESM": "0"}
+PUBLIC_ENV = {"INSIDER_GAP_PAGES": "0", "INSIDER_CATCHUP_PAGES": "1", "INSIDER_POLL_GAP_S": "1.0", "INSIDER_ESM": "0",
+              "INSIDER_WS_MAX": "35", "INSIDER_SUB_GAP_S": "1.5"}      # the public socket refuses more (1013)
 
 
 def _probe(key: str) -> tuple[int, str]:

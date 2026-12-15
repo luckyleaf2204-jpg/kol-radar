@@ -82,7 +82,8 @@ QUIET_EVERY = 4
 TURBO_MAX_S = float(os.environ.get("INSIDER_TURBO_MAX_S") or 3 * 3600)
 TURBO_GAP_S = 0.025 if _HELIUS else 0.3
 PRIO_MAX, PRIO_BACK_S = 45, 1800.0                               # priority groups: own poller (prio_forever)
-PRIO_GAP_S = float(os.environ.get("INSIDER_PRIO_GAP_S") or (0.05 if _HELIUS else 0.5))
+PRIO_RPC = os.environ.get("INSIDER_PRIO_RPC") or "https://solana-rpc.publicnode.com"
+PRIO_GAP_S = float(os.environ.get("INSIDER_PRIO_GAP_S") or (0.05 if _HELIUS else 0.2))
 PRIO_EVERY_S = float(os.environ.get("INSIDER_PRIO_EVERY_S") or 15)
 POLL_LIMIT = 20                                                  # signatures read per wallet per round
 # B2 backfill: after a start, a socket reconnect or a resume (and every CATCHUP_EVERY_S) every wallet on the socket is
@@ -351,7 +352,7 @@ class VipStream:
             if prev is not None and len(fresh) >= POLL_LIMIT:
                 self.prio_stat["overflow"] += 1                # more than one page since the last pass
             new = [s for s in reversed(fresh) if s not in self.seen]
-            self._run_items([(a, s, self.now(), "prio") for s in new])
+            self._run_items([(a, s, self.now(), "prio", rpc) for s in new])
             n += len(new)
             if sigs:
                 last[a] = sigs[0]["signature"]
@@ -360,7 +361,8 @@ class VipStream:
         return n
 
     def prio_forever(self, stop: threading.Event) -> None:
-        rpc, last = _rpc(PRIO_GAP_S), {}
+        # no Helius: an endpoint of its own (28 wallets in 10 s; 210 s on the main public one, shared with everything else)
+        rpc, last = (_rpc(PRIO_GAP_S) if RPC_URL else Rpc(url=PRIO_RPC, gap_s=PRIO_GAP_S)), {}
         while not stop.is_set():
             t0 = time.monotonic()
             try:
@@ -494,7 +496,7 @@ class VipStream:
         return len(sigs) >= BOT_TX_48H and (sigs[-1].get("blockTime") or 0) > self.now() - 48 * 3600
 
     # ---------------------------------------------------------------- analysis of one pushed transaction
-    def handle(self, wallet: str, sig: str, observed: float | None = None, source: str = "poll") -> list[dict]:
+    def handle(self, wallet: str, sig: str, observed: float | None = None, source: str = "poll", rpc=None) -> list[dict]:
         with self._blk:                                       # socket worker and backfill can race on one signature
             if sig in self.seen:
                 return []
@@ -503,7 +505,7 @@ class VipStream:
         tx = None
         for k in range(4):                    # just after confirmation the node may not serve it yet / be busy
             try:
-                tx = self.rpc("getTransaction", [sig, {"encoding": "jsonParsed", "commitment": "confirmed",
+                tx = (rpc or self.rpc)("getTransaction", [sig, {"encoding": "jsonParsed", "commitment": "confirmed",
                                                        "maxSupportedTransactionVersion": 1}])
             except RuntimeError:
                 tx = None

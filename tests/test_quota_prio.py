@@ -43,7 +43,7 @@ def test_prio_round_reads_the_recent_past_once_then_only_what_is_new(tmp_path):
             {"signature": "old", "blockTime": 1_000, "err": None}]
     w, v = stream(tmp_path, lambda m, p: [])
     got = []
-    v.handle = lambda a, s, t, src: got.append((a, s, src))
+    v.handle = lambda a, s, t, src, rpc: got.append((a, s, src))
     last = {}
     rpc = lambda m, p: list(sigs)                                                  # noqa: E731
     assert v.prio_round(rpc, last) == 1 and got == [(A, "new", "prio")]
