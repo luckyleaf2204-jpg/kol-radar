@@ -91,5 +91,7 @@ def test_the_hourly_trade_pass_resumes_and_misses_nothing(tmp_path, monkeypatch)
     e = Engine(st, now=lambda: NOW)
     e.retention(NOW)
     assert st.q("SELECT COUNT(*) n FROM nc_trade")[0]["n"] == 135 and e._ret_at["nc_trade"] == 101   # the old part is not read again
+    e = Engine(st, now=lambda: NOW)                          # a restart goes on from the saved place
+    assert e._ret_pos()["nc_trade"] == 101
     e.retention(NOW + KEEP_TRADES_S + 60)
     assert {r["sig"][0] for r in st.q("SELECT sig FROM nc_trade")} == {"s"}                        # every aged row went
