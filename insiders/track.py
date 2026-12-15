@@ -25,6 +25,7 @@ import math
 import os
 import re
 import sqlite3
+import sys
 import statistics
 import threading
 import time
@@ -326,17 +327,36 @@ def checkpoint(db) -> tuple | None:
 class _Conn(sqlite3.Connection):
     """2026-12-15: a write refused with "database is locked" leaves the transaction Python opened for it open. The next
     read then pins its snapshot: the WAL cannot be folded any more (4.7 GB on 12-03) and every later write of this
-    connection fails too. A statement that fails while opening its own transaction now closes it again; a batch that was
-    already open is left to its caller."""
+    connection fails too. A statement that fails while opening its own transaction now closes it again, whatever the error
+    (an int too big for SQLite or a broken character is an OverflowError / UnicodeEncodeError, not a sqlite3.Error). A
+    batch that was already open is left to its caller, except when the write lock itself is refused: such a transaction
+    holds no write, only an old snapshot, and can never write again. Each kind of failure is logged (one line a minute)."""
+    _logged: dict = {}
 
     def _run(self, fn, sql, args):
-        was = self.in_transaction
+        was, t = self.in_transaction, time.monotonic()
+        if not was and sql.strip().upper() == "ROLLBACK":         # already closed below
+            return None
         try:
             return fn(sql, *args)
-        except sqlite3.Error:
-            if not was and self.in_transaction:
+        except Exception as e:
+            busy = (getattr(e, "sqlite_errorcode", None) or 0) & 0xFF == sqlite3.SQLITE_BUSY
+            if self.in_transaction and (busy or not was):
                 self.rollback()
+            if busy or not isinstance(e, sqlite3.Error):
+                self._log(e, sql, was, time.monotonic() - t)
             raise
+
+    def _log(self, e, sql: str, was: bool, took: float) -> None:
+        """Statement head and call path only: never the values."""
+        head, now = " ".join(sql.split())[:60], time.monotonic()
+        k = (type(e).__name__, head)
+        if now - self._logged.get(k, -1e9) < 60:
+            return
+        self._logged[k] = now
+        import traceback
+        path = " < ".join(f"{Path(f.filename).name}:{f.lineno}" for f in reversed(traceback.extract_stack(limit=8)[:-2]))
+        print(f"[db] {type(e).__name__} sau {took:.2f} s, giao dịch đã mở từ trước: {was} · {head} · {path}", file=sys.stderr, flush=True)
 
     def execute(self, sql, *args):
         return self._run(super().execute, sql, args)
