@@ -58,6 +58,13 @@ GROUP_MIN_SOL = float(os.environ.get("WATCH_GROUP_MIN_SOL") or 1.0)
 GROUP_TITLE = {"DEEP": "NHÓM DEEP (Ronnie: STANK → MACCA → DEEP)", "DEVNET": "MẠNG DEV (SQI / SCINU / QBTC / COGE / Vibed)"}
 NOTIFY_MAX_AGE_S = float(os.environ.get("WATCH_NOTIFY_MAX_AGE_S") or 1800)   # a trade found late by a backfill: page only
 GROUP_KINDS = {"BUY", "RECEIVE", "CREATE", "GROUPBUY", "VIPSTRONG"}
+# owner 2026-12-16: the wallet that bought every coin of its life (MACCA, DEEP, HACK) 2.5 to 29 h before @RonnieRiches
+# called it. Its trades carry their own headline, and its exits (SELL / SEND) are sent too.
+KEY_WALLETS = {w.strip() for w in (os.environ.get("WATCH_KEY_WALLETS")
+                                   or "8rJB1pHYphPG9C4jiFh9Utd8RLYtUJWDTKgxpd9ooKNB").split(",") if w.strip()}
+KEY_TITLE = {"BUY": "🚨🚨🚨 VÍ ĐI TRƯỚC RONNIE VỪA MUA", "CREATE": "🚨🚨🚨 VÍ ĐI TRƯỚC RONNIE VỪA TẠO COIN",
+             "SELL": "🔴🔴🔴 VÍ ĐI TRƯỚC RONNIE ĐANG BÁN", "SEND": "🟠🟠🟠 VÍ ĐI TRƯỚC RONNIE CHUYỂN TOKEN ĐI"}
+KEY_NOTE = "Mới đúng 3/3 lần, mẫu nhỏ. Từ lúc ví này mua, đỉnh 24 giờ từng là x3,5 / x1,5 / x1,3."
 RUG_MAX_BUYERS = int(os.environ.get("RUG_MAX_BUYERS") or 15)
 RUG_MIN_COINS = int(os.environ.get("RUG_MIN_COINS") or 2)
 RUG_SHARE = float(os.environ.get("RUG_SHARE") or 0.6)
@@ -791,7 +798,9 @@ class Watcher:
         names = getattr(self, "names", None)                  # insiders.pumpname: who each wallet is
         for a in todo[:15]:
             text = alert_text(a, self.tickers, names)
-            if is_priority(a):
+            if is_key(a):
+                text = f"<b>{KEY_TITLE[a['kind']]}</b>\n" + text + ("\n⚠️ " + KEY_NOTE if a["kind"] == "BUY" else "")
+            elif is_priority(a):
                 text = f"🐋 <b>{GROUP_TITLE.get(a['grp'][6:].upper(), 'NHÓM ' + a['grp'][6:])}</b>\n" + text
             sent += bool(self.notify(text))
         if len(todo) > 15:
@@ -919,8 +928,15 @@ def alert_text(a: dict, tickers: dict | None = None, names=None) -> str:
     return "\n".join(lines)
 
 
+def is_key(a: dict) -> bool:
+    """A coin trade of one of the KEY_WALLETS themselves (never of a wallet they fund)."""
+    return a.get("wallet") in KEY_WALLETS and a.get("kind") in KEY_TITLE and bool(a.get("mint"))
+
+
 def is_priority(a: dict) -> bool:
     """A buy / receive / create of a priority group's wallet (a['grp'] = 'group:NAME', set by the VIP stream)."""
+    if is_key(a):
+        return True
     g = str(a.get("grp") or "")
     return g.startswith("group:") and g[6:].upper() in NOTIFY_GROUPS and a.get("kind") in GROUP_KINDS
 

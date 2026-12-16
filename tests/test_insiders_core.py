@@ -468,6 +468,27 @@ def test_priority_group_buys_are_sent_at_once_whatever_the_coin_age(tmp_path):
     assert len(sent) == 1 and "NHÓM DEEP" in sent[0] and "oldcoin" in sent[0]
 
 
+def test_the_key_wallet_has_its_own_headline_and_its_exits_are_sent(tmp_path):
+    """Owner 2026-12-16: 8rJB1pHY bought MACCA, DEEP and HACK before Ronnie's calls: buys AND sells, loud; its SOL moves
+    and the sells of other group wallets stay quiet; a wallet it funds is not the key wallet."""
+    key = "8rJB1pHYphPG9C4jiFh9Utd8RLYtUJWDTKgxpd9ooKNB"
+    assert key in WT.KEY_WALLETS
+    sent = []
+    w = WT.Watcher({"tokens": [], "tickers": {}}, tmp_path / "w.json", rpc=lambda m, p: [],
+                   notify=lambda txt: sent.append(txt) or True, notify_levels=("vip", "vipstrong"))
+    a = {"level": "vip", "wallet": key, "grp": "group:DEEP", "sol": 5.0, "mint": "M1", "sig": "s"}
+    w._send([{**a, "kind": "BUY"}])
+    w._send([{**a, "kind": "SELL"}])
+    w._send([{**a, "kind": "SEND", "to": WALLET}])
+    assert [("VỪA MUA" in t, "ĐANG BÁN" in t, "CHUYỂN TOKEN" in t) for t in sent] == [
+        (True, False, False), (False, True, False), (False, False, True)]
+    assert "mẫu nhỏ" in sent[0] and "mẫu nhỏ" not in sent[1] and "NHÓM DEEP" not in sent[0]
+    w._send([{**a, "kind": "FUND", "mint": None, "to": WALLET}, {**a, "kind": "SELL", "wallet": WALLET}])
+    assert len(sent) == 3
+    w._send([{**a, "kind": "BUY", "wallet": WALLET}])
+    assert "NHÓM DEEP" in sent[3] and "RONNIE VỪA MUA" not in sent[3]
+
+
 def test_no_notifier_without_telegram_env(tmp_path, monkeypatch):
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)

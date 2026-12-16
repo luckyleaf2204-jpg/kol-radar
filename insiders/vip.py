@@ -547,7 +547,9 @@ class VipStream:
                 sol = round(v, 3) if v else 0
             grp = self.family(wallet)
             prio = grp.startswith("group:") and grp[6:].upper() in W.NOTIFY_GROUPS
-            if sol < (W.GROUP_MIN_SOL if prio else MIN_SOL) and ev["kind"] != "CREATE":   # a listed wallet creating a coin: always
+            if sol < (W.GROUP_MIN_SOL if prio else MIN_SOL) and ev["kind"] != "CREATE" \
+                    and not (W.is_key({**ev, "wallet": wallet}) and ev["kind"] in ("SELL", "SEND")):
+                # a listed wallet creating a coin, a key wallet leaving one: always
                 continue
             a = {**ev, "sol": sol, "why": why, "level": "vip"}
             if ev.get("mint"):
